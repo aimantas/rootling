@@ -8,7 +8,8 @@ const MOST = 20000;
 
 // Markdown ------------------------------------------------------------------
 
-function line(node) {
+/** A topic on one line of Markdown. */
+export function lineOf(node) {
   const text = node.text.replace(/\n/g, '<br>');
   const box = node.task ? `[${node.task === 'done' ? 'x' : ' '}] ` : '';
   const tail = (node.due ? ` (due ${node.due})` : '') + (node.tags ?? []).map((t) => ` #${t}`).join('');
@@ -20,18 +21,18 @@ export function toOutline(nodes, indent = 0) {
   const pad = '  '.repeat(indent);
   return nodes.map((n) => {
     const note = n.note ? n.note.split('\n').map((l) => `${pad}  > ${l}\n`).join('') : '';
-    return `${pad}- ${line(n)}\n${note}${toOutline(n.children, indent + 1)}`;
+    return `${pad}- ${lineOf(n)}\n${note}${toOutline(n.children, indent + 1)}`;
   }).join('');
 }
 
 export function toMarkdown(doc) {
   const note = doc.root.note ? `${doc.root.note.split('\n').map((l) => `> ${l}`).join('\n')}\n\n` : '';
   const loose = doc.floating.length ? `\n${toOutline(doc.floating)}` : '';
-  return `# ${line(doc.root)}\n\n${note}${toOutline(doc.root.children)}${loose}`;
+  return `# ${lineOf(doc.root)}\n\n${note}${toOutline(doc.root.children)}${loose}`;
 }
 
-/** Read headings, bullets, numbered lists or plain indented lines into topics. */
-export function parseOutline(text) {
+/** Read headings, bullets, numbered lists or plain indented lines into topics. `trim` can take more off the end of a line first. */
+export function parseOutline(text, trim = (body) => body) {
   const forest = [];
   const stack = [];
   let heading = 0;
@@ -52,6 +53,7 @@ export function parseOutline(text) {
     let body = title ? title[2] : rawLine.trim().replace(/^([-*+•]|\d+[.)])\s+/, '');
     if ((count += 1) > MOST) throw new Error(`Rootling can read up to ${MOST.toLocaleString()} topics at once.`);
     const node = createNode();
+    body = trim(body, node);
     const task = body.match(/^\[([ xX])\]\s+(.*)$/);
     if (task) {
       node.task = task[1] === ' ' ? 'todo' : 'done';

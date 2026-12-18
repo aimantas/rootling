@@ -13,6 +13,7 @@ import { addImage, fromDataUrl, sniff } from './images.js';
 import { choices, h, swatch, tint, well } from './dom.js';
 import { createLibrary } from './library.js';
 import { createInspector } from './inspector.js';
+import { createTools, offerTools } from './agent.js';
 import { toPng, toSvg } from './picture.js';
 import { sampleDoc } from './sample.js';
 import * as storage from './storage.js';
@@ -1261,6 +1262,82 @@ store.subscribe((event) => {
   drawInspector();
 });
 
+// AI agents -----------------------------------------------------------------------
+
+// When the person last typed. An agent waits for a thought to be finished.
+let typed = 0;
+document.addEventListener('input', () => { typed = performance.now(); }, true);
+
+async function quiet(signal) {
+  const pause = () => performance.now() - typed < (document.hasFocus() ? 5000 : 1000);
+  const busy = () => pointer.busy || ((view.editing || $('#details').matches(':popover-open') || document.querySelector('.label-input, .rename')) && pause());
+  for (const end = performance.now() + 15000; busy();) {
+    if (performance.now() > end) throw new Error('The person is changing the map right now. Try again in a moment.');
+    await new Promise((done) => { setTimeout(done, 100); });
+    signal?.throwIfAborted();
+  }
+  app.commitEdit();
+}
+
+let started;
+const agent = {
+  ready: new Promise((done) => { started = done; }),
+  open: () => (app.opened ? store.doc : null),
+  selected: () => (library.visible ? [] : store.selection),
+  maps: storage.listMaps,
+  projects: storage.listProjects,
+  load: storage.loadMap,
+
+  async show(id, topic) {
+    await quiet();
+    await app.openMap(id);
+    if (!app.opened || store.doc.id !== id) throw new Error('The map on the screen has changes that this browser could not store, so it stays open. The person has to decide about them.');
+    if (topic) app.jump(topic);
+  },
+
+  async create(doc, name) {
+    await quiet();
+    await app.createMap(doc, name && await projectCalled(name), { named: true });
+    if (store.doc !== doc) throw new Error('The map on the screen has changes that this browser could not store, so it stays open. The person has to decide about them.');
+    await stored();
+  },
+
+  async change(mutate, message, signal) {
+    await quiet(signal);
+    if (!app.opened) throw new Error('No map is open. Use open_map or create_map first.');
+    if (library.visible) app.backToMap();
+    const before = edits;
+    const at = store.change(mutate);
+    const shown = at && visible(at);
+    if (shown) view.reveal(shown);
+    if (edits > before) toast(message(), 'Undo', () => app.run('undo'));
+    await stored();
+    return store.doc;
+  },
+
+  async file(id, name) {
+    await storage.patchMap(id, { project: name && await projectCalled(name) });
+    if (library.visible) library.refresh();
+  },
+};
+
+async function stored() {
+  if (!await flush()) throw new Error('The change is on the screen, but this browser could not store it. Tell the person to download the map.');
+}
+
+/** The id of the project with this name, which is made when there is none. */
+async function projectCalled(name) {
+  const known = (await storage.listProjects()).find((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (known) return known.id;
+  const id = model.uid();
+  await storage.saveProject({ id, name, created: Date.now() });
+  return id;
+}
+
+offerTools(createTools(agent));
+
+// Starting up ---------------------------------------------------------------------
+
 setupTips();
 try {
   await storage.recover();
@@ -1291,3 +1368,4 @@ await route();
 document.body.classList.remove('booting');
 view.fit(false);
 new ResizeObserver(() => view.resized()).observe(canvas);
+started();

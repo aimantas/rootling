@@ -2,6 +2,11 @@
 
 What changed in each version. What comes next is in [ROADMAP.md](ROADMAP.md).
 
+## 0.3.0 (18 December 2026)
+
+- AI agents can list, read, search, create and change maps through WebMCP, with 11 tools. Every change shows on the screen and can be undone. Agents cannot delete maps.
+- Checked in Chrome 159 with its WebMCP setting on, directly and through the Chrome DevTools server.
+
 ## 0.2.0 (18 December 2026)
 
 Changes after a code review and a design review.

@@ -65,6 +65,29 @@ A map can be open in two tabs. Each tab shows what the other saved. If both chan
 
 A side panel with shapes, text size, progress, due dates, tags, branch groups, and filters by task, priority or tag.
 
+## AI agents
+
+Rootling offers its maps to AI agents through [WebMCP](https://webmachinelearning.github.io/webmcp/), a draft standard that lets a web page hand tools to the browser. The agent reads and writes maps as a plain nested list, and the map changes on the screen as it works.
+
+| Tool | Use |
+| --- | --- |
+| `list_maps`, `read_map`, `find_topics` | See what is there. Nothing is changed. |
+| `create_map`, `open_map`, `update_map` | Make a map from a list, show one, change its name, layout, colours or project |
+| `add_topics`, `update_topics`, `move_topics`, `remove_topics`, `connect_topics` | Work on the open map |
+
+Each change is one undo step and shows a message with **Undo**. An agent waits while you are typing, and it cannot delete a map. Maps can hold text from files you opened, so the reading tools mark what they return as untrusted.
+
+WebMCP is new, and browsers still keep it behind a setting:
+
+- **Chrome:** turn on `chrome://flags/#enable-webmcp-testing` and restart. A public site can use an [origin trial](https://developer.chrome.com/docs/ai/webmcp) instead, so visitors need no setting.
+- **Claude Code, Codex and other MCP clients:** add the Chrome DevTools server. It opens a Chrome window of its own, with its own maps.
+
+```bash
+claude mcp add rootling -- npx -y chrome-devtools-mcp@latest --categoryExperimentalWebmcp --chromeArg=--enable-features=WebMCP
+```
+
+Then ask, for example: "Open http://localhost:4510 and use its WebMCP tools to make a mind map about…"
+
 ## Files
 
 Download a map from the toolbar, or from the menu on its card. A project downloads from its page as one file.
@@ -102,6 +125,7 @@ The full list of fields is at the top of `src/model.js`.
 | `src/commands.js` | Every command and its shortcut |
 | `src/library.js`, `src/templates.js`, `src/thumb.js` | Saved maps and projects, starter maps, previews |
 | `src/inspector.js` | Advanced mode panel |
+| `src/agent.js` | Tools for AI agents |
 | `src/palettes.js` | Every colour, contrast and the logo |
 | `src/images.js`, `src/storage.js` | Picture files, saving |
 | `src/io.js`, `src/files.js`, `src/picture.js` | Text formats, opening files and backups, SVG and PNG |
