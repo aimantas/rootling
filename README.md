@@ -10,6 +10,8 @@ npm start
 
 Open http://localhost:4510. To host it, put the folder on any static host.
 
+Written for Chrome 114, Safari 17, Firefox 125 and later. Tested in Chrome only so far.
+
 ## Keys
 
 On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
@@ -21,7 +23,9 @@ On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 | Type, Space or F2 | Replace or edit the text |
 | Arrows, Shift+arrows | Walk the map, select more |
 | ⌥+arrows | Reorder, nest, un-nest or switch sides |
+| ⌥T | Move to another topic, found by name |
 | ⌘/ | Fold |
+| ⌘⌥1–3 | Show one, two or three levels |
 | ⌘K | Find a topic or command |
 | ⌘⇧L | Connect two topics |
 | ⌘E | Note and link |
@@ -29,6 +33,7 @@ On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 | ⌥I | Add image |
 | ⌥N / ⌥M | New map from a template / all maps |
 | ⌘I | Advanced mode |
+| ⌥F10 | Go to the topic toolbar, then use the arrows |
 | ⌥G / ⌥F | Group or focus a branch |
 | F1 | All shortcuts |
 
@@ -38,23 +43,27 @@ On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 - Drop or paste pictures on a topic, between topics or on empty space. Drag a picture to another topic to move it, and drag its corner to resize it.
 - Double-click empty space for a floating topic.
 - Drag the background to pan, Shift+drag to select an area, pinch or ⌘+scroll to zoom.
+- Shift+click selects everything between two topics.
 - Drag a connection line to bend it. Double-click it to label it.
 
 ## Maps, projects and templates
 
 Rootling opens on a start screen: type a topic to begin, use a template, or pick up a recent map. ⌥H brings you back to it. Click the map name to see all maps. Drag a map onto a project to file it. New maps start from a template, and any map can be saved as one.
 
-Maps, projects, templates and pictures are stored in the browser's IndexedDB on this device, and settings in localStorage. Rootling sends nothing to a server. Clearing site data deletes everything, so use **Download all maps** now and then. Open that file to restore.
+Maps, projects, templates and pictures are stored in the browser's IndexedDB on this device, and settings in localStorage. Rootling sends nothing to a server. Clearing site data deletes everything, so use **Download all maps** now and then. Open that file to restore. Maps you already have unchanged are skipped.
+
+A map can be open in two tabs. Each tab shows what the other saved. If both change it at the same moment, the second version is kept as a copy, so neither is lost. If the browser cannot save, the map says **Not saved** and offers a download.
 
 ## Colours
 
 - **Appearance** on the start screen, or the Style menu on a map, sets the app colour and theme.
+- The Style menu also sets the layout, the lines and the spacing of a map.
 - **Branch colours** in the Style menu are saved with the map. Choose Custom to set all eight yourself.
 - Any topic can have its own colour from the toolbar.
 
 ## Advanced mode
 
-A side panel with shapes, text size, progress, due dates, tags, branch groups, line styles, spacing, and filters by task, priority or tag.
+A side panel with shapes, text size, progress, due dates, tags, branch groups, and filters by task, priority or tag.
 
 ## Files
 
@@ -67,6 +76,8 @@ Download a map from the toolbar, or from the menu on its card. A project downloa
 | OPML | yes | yes, without pictures |
 | `.xmind` (current format, topics, notes, links, labels, pictures, tasks, priorities, relationships) | yes | no |
 | SVG, PNG | as pictures on a map | yes |
+
+A file can hold up to 20,000 topics and 300 MB.
 
 JSON holds the map as Rootling saves it:
 

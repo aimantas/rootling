@@ -257,7 +257,7 @@ kbd { min-width: 22px; padding: 2px 6px; border-radius: 6px; background: var(--c
 /* Advanced */
 #inspector { width: 296px; flex: none; overflow: auto; padding: 18px 16px 28px; background: var(--panel); border-left: 1px solid var(--line); }
 #inspector h2 { margin: 0 0 10px; font-size: 16px; }
-#inspector h2:not(:first-child) { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+#inspector h2 ~ h2 { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
 .field { margin-bottom: 14px; }
 .field > span { display: block; margin-bottom: 5px; color: var(--soft); font-size: 13px; }
 #inspector .choices { gap: 2px; padding: 3px; border-radius: 11px; background: var(--canvas); margin: 0; }
@@ -335,7 +335,6 @@ kbd { min-width: 22px; padding: 2px 6px; border-radius: 6px; background: var(--c
 .hero.small .hero-copy { padding: 24px 0 20px 32px; }
 .hero.small h1 { margin-bottom: 14px; font-size: 25px; }
 .hero.small .hero-more { margin-top: 8px; }
-.hero.small .growth { max-height: 186px; }
 .hero-copy { position: relative; z-index: 1; flex: 1 1 520px; min-width: 0; padding: 36px 0 36px 44px; }
 .hero h1 { margin: 0 0 20px; font-size: clamp(27px, 4.2cqw, 40px); line-height: 1.1; letter-spacing: -.02em; text-wrap: balance; }
 .hero form { display: flex; gap: 6px; padding: 6px; border-radius: 16px; background: #ffffff; }

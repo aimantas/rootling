@@ -34,7 +34,9 @@ export function createLibrary({ app, view, toast }) {
   }, { rootMargin: '200px' });
 
   async function refresh() {
-    [maps, projects] = await Promise.all([storage.listMaps(), storage.listProjects()]);
+    // A name being typed would be lost in a redraw.
+    if (home.querySelector('.rename')) return;
+    [maps, projects] = await Promise.all([storage.listMaps(), storage.listProjects()]).catch(() => [[], []]);
     if (!projects.some((p) => p.id === project)) project = null;
     draw();
   }
@@ -217,7 +219,7 @@ export function createLibrary({ app, view, toast }) {
 
   async function pick() {
     await app.flush();
-    const [all, current] = await Promise.all([storage.listMaps(), storage.getMeta(app.store.doc.id)]);
+    const [all, current] = await Promise.all([storage.listMaps(), storage.getMeta(app.store.doc.id)]).catch(() => [[], null]);
     const into = home.hidden ? current?.project ?? null : project;
     const saved = await Promise.all(all.filter((m) => m.template).map(async (m) => {
       const doc = await storage.loadMap(m.id);

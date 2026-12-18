@@ -1,19 +1,24 @@
 // Maps, projects and images live in this browser's IndexedDB.
 // `maps` holds what the library lists, `docs` the full maps, `images` the picture files.
-import { normalize } from './model.js';
+// Every save gives a map a new `rev`. A tab that saves says which one it started from, so two tabs cannot overwrite each other.
+import { normalize, uid } from './model.js';
 import { isHex } from './palettes.js';
 
 const STORES = ['maps', 'docs', 'projects', 'images'];
-const DRAFT = 'rootling:draft';
+const DAY = 864e5;
 
 let opening = null;
 function open() {
   opening ??= new Promise((done, fail) => {
     const req = indexedDB.open('rootling', 1);
     req.onupgradeneeded = () => STORES.forEach((name) => req.result.createObjectStore(name, { keyPath: 'id' }));
-    req.onsuccess = () => done(req.result);
+    req.onsuccess = () => {
+      // Some browsers close the database of a tab in the background. The next call opens it again.
+      req.result.onclose = () => { opening = null; };
+      done(req.result);
+    };
     req.onerror = () => fail(req.error);
-  });
+  }).catch((error) => { opening = null; throw error; });
   return opening;
 }
 
@@ -40,6 +45,13 @@ function keep() {
   navigator.storage?.persist?.().catch(() => {});
 }
 
+// Other tabs ------------------------------------------------------------------
+
+let channel = null;
+const line = () => { channel ??= globalThis.BroadcastChannel ? new BroadcastChannel('rootling') : { postMessage() {} }; return channel; };
+/** Hear about a map that another tab saved, { id }, or deleted, { id, gone }. */
+export const onChange = (fn) => { line().onmessage = ({ data }) => { if (data?.id) fn(data); }; };
+
 // Maps ------------------------------------------------------------------------
 
 export const listMaps = async () => (await all('maps')).sort((a, b) => b.at - a.at);
@@ -50,36 +62,92 @@ export async function loadMap(id) {
   return raw && normalize(raw);
 }
 
-/** Save a map. Its project and other library details are kept unless `extra` changes them. */
-export function saveMap(doc, extra = {}) {
+const both = (maps, docs, id) => {
+  const [m, d] = [maps.get(id), docs.get(id)];
+  return { get result() { return [m.result, d.result]; } };
+};
+
+/** A map together with the revision it is at, for editing. */
+export async function openMap(id) {
+  const [meta, raw] = await tx(['maps', 'docs'], 'readonly', (maps, docs) => both(maps, docs, id));
+  return raw ? { doc: normalize(raw), rev: meta?.rev ?? null } : null;
+}
+
+/**
+ * Save a map. Its project and other library details are kept unless `extra` changes them.
+ * Returns { rev }. With `base`, the revision the changes were made on, nothing is written when the
+ * stored map has moved on, and the result is { clash: { rev, doc } }, with doc null if it was deleted.
+ */
+export async function saveMap(doc, extra = {}, base = undefined) {
   keep();
   const copy = JSON.parse(JSON.stringify(doc));
-  return tx(['maps', 'docs'], 'readwrite', (maps, docs) => {
-    docs.put(copy);
+  const rev = uid();
+  let clash = null;
+  await tx(['maps', 'docs'], 'readwrite', (maps, docs) => {
     const old = maps.get(copy.id);
     old.onsuccess = () => {
-      const now = Date.now();
-      maps.put({ project: null, template: false, created: now, ...old.result, id: copy.id, title: copy.title, at: now, ...extra });
+      const meta = old.result;
+      if (base !== undefined && (!meta || (meta.rev ?? null) !== base)) {
+        clash = { rev: meta?.rev ?? null, doc: null };
+        const now = docs.get(copy.id);
+        now.onsuccess = () => { if (meta) clash.doc = now.result ?? null; };
+        return;
+      }
+      const at = Date.now();
+      docs.put(copy);
+      maps.put({ project: null, template: false, created: at, ...meta, id: copy.id, title: copy.title, at, ...extra, rev });
     };
   });
+  if (clash) return { clash };
+  line().postMessage({ id: copy.id });
+  return { rev };
 }
 
-export async function patchMap(id, patch) {
-  const meta = await getMeta(id);
-  if (meta) await put('maps', { ...meta, ...patch });
-}
+/** Do two stored maps hold the same thing? */
+export const same = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+
+export const patchMap = (id, patch) => tx(['maps'], 'readwrite', (maps) => {
+  const old = maps.get(id);
+  old.onsuccess = () => { if (old.result) maps.put({ ...old.result, ...patch }); };
+});
 
 export async function renameMap(id, title) {
-  const doc = await get('docs', id);
-  if (doc) await saveMap({ ...doc, title });
+  await tx(['docs', 'maps'], 'readwrite', (docs, maps) => {
+    const [d, m] = [docs.get(id), maps.get(id)];
+    m.onsuccess = () => {
+      if (!d.result || !m.result) return;
+      docs.put({ ...d.result, title });
+      maps.put({ ...m.result, title, at: Date.now(), rev: uid() });
+    };
+  });
+  line().postMessage({ id });
 }
 
 /** Delete a map and return what is needed to bring it back. */
 export async function deleteMap(id) {
-  const [meta, doc] = await Promise.all([getMeta(id), get('docs', id)]);
-  await tx(['maps', 'docs'], 'readwrite', (maps, docs) => { maps.delete(id); docs.delete(id); });
-  return () => tx(['maps', 'docs'], 'readwrite', (maps, docs) => { maps.put(meta); docs.put(doc); });
+  const [meta, doc] = await tx(['maps', 'docs'], 'readwrite', (maps, docs) => {
+    const old = both(maps, docs, id);
+    maps.delete(id);
+    docs.delete(id);
+    return old;
+  });
+  line().postMessage({ id, gone: true });
+  return async () => {
+    if (!meta || !doc) return;
+    await tx(['maps', 'docs'], 'readwrite', (maps, docs) => { maps.put(meta); docs.put(doc); });
+    line().postMessage({ id });
+  };
 }
+
+/** Add maps, projects and pictures from a backup in one go: all of it or none of it. */
+export const addAll = ({ maps, projects, images }) => tx(STORES, 'readwrite', (m, d, p, i) => {
+  for (const { doc, ...meta } of maps) {
+    d.put(doc);
+    m.put({ ...meta, id: doc.id, title: doc.title, rev: uid() });
+  }
+  for (const project of projects) p.put(project);
+  for (const { id, blob } of images) i.put({ id, blob, at: Date.now() });
+});
 
 // Projects --------------------------------------------------------------------
 
@@ -88,13 +156,25 @@ export const saveProject = (project) => put('projects', project);
 
 /** Delete a project but keep its maps. Returns a function that restores both. */
 export async function deleteProject(project) {
-  const inside = (await listMaps()).filter((m) => m.project === project.id);
-  const move = (to) => tx(['projects', 'maps'], 'readwrite', (projects, maps) => {
-    if (to) projects.put(project); else projects.delete(project.id);
-    for (const m of inside) maps.put({ ...m, project: to });
+  const inside = [];
+  await tx(['projects', 'maps'], 'readwrite', (projects, maps) => {
+    projects.delete(project.id);
+    const every = maps.getAll();
+    every.onsuccess = () => {
+      for (const m of every.result.filter((x) => x.project === project.id)) {
+        inside.push(m.id);
+        maps.put({ ...m, project: null });
+      }
+    };
   });
-  await move(null);
-  return () => move(project.id);
+  return () => tx(['projects', 'maps'], 'readwrite', (projects, maps) => {
+    projects.put(project);
+    for (const id of inside) {
+      const now = maps.get(id);
+      // A map that was deleted or filed elsewhere in the meantime stays as it is.
+      now.onsuccess = () => { if (now.result && !now.result.project) maps.put({ ...now.result, project: project.id }); };
+    }
+  });
 }
 
 // Images ----------------------------------------------------------------------
@@ -102,26 +182,39 @@ export async function deleteProject(project) {
 export const putImage = (id, blob) => put('images', { id, blob, at: Date.now() });
 export const getImage = async (id) => (await get('images', id))?.blob ?? null;
 
-/** Drop pictures no map uses any more. Recent ones stay, so undo and other tabs keep working. */
-export async function sweepImages(idsOf) {
-  const [docs, images] = await Promise.all([all('docs'), all('images')]);
-  const used = new Set(docs.flatMap((d) => [...idsOf(d)]));
-  const old = images.filter((i) => !used.has(i.id) && i.at < Date.now() - 864e5);
-  if (old.length) await tx(['images'], 'readwrite', (s) => { old.forEach((i) => s.delete(i.id)); });
-}
+/** Drop pictures that no map has used for a week, so that undo and restoring a map keep working. */
+export const sweepImages = (idsOf) => tx(['docs', 'images'], 'readwrite', (docs, images) => {
+  const every = docs.getAll();
+  every.onsuccess = () => {
+    const used = new Set(every.result.flatMap((d) => [...idsOf(d)]));
+    const stored = images.getAll();
+    stored.onsuccess = () => {
+      for (const i of stored.result) {
+        if (used.has(i.id)) { if (i.loose) images.put({ ...i, loose: 0 }); }
+        else if (!i.loose) images.put({ ...i, loose: Date.now() });
+        else if (i.loose < Date.now() - 7 * DAY) images.delete(i.id);
+      }
+    };
+  };
+});
 
 // Small synchronous things ----------------------------------------------------
 
-/** A closing tab cannot wait for the database, so the latest map is also left here. */
-export function leaveDraft(doc) {
-  try { localStorage.setItem(DRAFT, JSON.stringify({ at: Date.now(), doc })); } catch { /* Full: the database save still runs. */ }
-}
-export const clearDraft = () => localStorage.removeItem(DRAFT);
+// Where localStorage is blocked or full, preferences last as long as the tab.
+const memory = new Map();
+const read = (key) => {
+  if (memory.has(key)) return memory.get(key);
+  try { return localStorage.getItem(key); } catch { return null; }
+};
+const write = (key, text) => {
+  try { localStorage.setItem(key, text); memory.delete(key); } catch { memory.set(key, text); }
+};
+const drop = (key) => { try { localStorage.removeItem(key); } catch { /* Nothing was stored. */ } };
 
 export const getPref = (name, fallback) => {
-  try { return JSON.parse(localStorage.getItem(`rootling:${name}`)) ?? fallback; } catch { return fallback; }
+  try { return JSON.parse(read(`rootling:${name}`)) ?? fallback; } catch { return fallback; }
 };
-export const setPref = (name, value) => localStorage.setItem(`rootling:${name}`, JSON.stringify(value));
+export const setPref = (name, value) => write(`rootling:${name}`, JSON.stringify(value));
 
 const SETTINGS = { theme: (v) => v === 'light' || v === 'dark', accent: isHex, colors: (v) => Array.isArray(v) && v.length === 8 && v.every(isHex), advanced: (v) => typeof v === 'boolean', outline: (v) => typeof v === 'boolean' };
 export const getSettings = () => Object.fromEntries(Object.keys(SETTINGS).map((k) => [k, getPref(k, null)]).filter(([, v]) => v !== null));
@@ -130,21 +223,35 @@ export function fillSettings(raw) {
   for (const [key, ok] of Object.entries(SETTINGS)) if (ok(raw?.[key]) && getPref(key, null) === null) setPref(key, raw[key]);
 }
 
-/** Bring in a draft left by a closed tab, and maps saved by the first version in localStorage. */
+const DRAFT = 'rootling:draft';
+const own = `${DRAFT}:${uid()}`;
+/** A closing tab cannot wait for the database, so its latest map is also left here, under the tab's own name. */
+export function leaveDraft(doc, base) {
+  try { localStorage.setItem(own, JSON.stringify({ at: Date.now(), base: base ?? null, doc })); } catch { /* Full: the database save still runs. */ }
+}
+export const clearDraft = () => drop(own);
+
+/** Bring in drafts left by closed tabs, and maps saved by the first version in localStorage. */
 export async function recover() {
-  const draft = getPref('draft', null);
-  if (draft?.doc) {
-    const meta = await getMeta(draft.doc.id);
-    if (!meta || meta.at < draft.at) await saveMap(normalize(draft.doc));
-    clearDraft();
+  for (const key of Object.keys(localStorage).filter((k) => k.startsWith(DRAFT))) {
+    let draft = null;
+    try { draft = JSON.parse(localStorage.getItem(key)); } catch { /* Unreadable, so there is nothing to bring back. */ }
+    if (draft?.doc) {
+      const doc = normalize(draft.doc);
+      const now = await openMap(doc.id);
+      if (!now || now.rev === draft.base || (draft.base === undefined && (await getMeta(doc.id)).at < draft.at)) await saveMap(doc);
+      // Another tab saved this map later, so both versions are kept.
+      else if (draft.base !== undefined && !same(now.doc, doc)) await saveMap({ ...doc, id: uid(), title: `${doc.title} (recovered)` }, { project: (await getMeta(doc.id)).project });
+    }
+    drop(key);
   }
   for (const key of Object.keys(localStorage).filter((k) => k.startsWith('rootling:map:'))) {
     try {
       const doc = normalize(JSON.parse(localStorage.getItem(key)));
       if (!await getMeta(doc.id)) await saveMap(doc);
-      localStorage.removeItem(key);
+      drop(key);
     } catch { /* Leave an unreadable entry where it is. */ }
   }
-  localStorage.removeItem('rootling:index');
-  localStorage.removeItem('rootling:last');
+  drop('rootling:index');
+  drop('rootling:last');
 }

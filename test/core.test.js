@@ -206,3 +206,78 @@ test('custom colours are kept, checked and readable', () => {
     assert.ok(contrast(hex, onColor(hex)) >= 4.5);
   }
 });
+
+test('a drop on the centre goes to the side it was dropped on', () => {
+  const d = doc(n('a'), n('b'));
+  const { boxes } = layoutDoc(d, size);
+  const root = boxes.get(d.root.id);
+  const at = (part) => findDrop(boxes, { x: root.x + root.w * part, y: root.y + root.h / 2 }, { split: true }).side;
+  assert.deepEqual([at(0.25), at(0.75)], ['left', 'right']);
+});
+
+test('moving never loses topics', () => {
+  const d = doc(n('a', n('a1')), n('b', n('b1')));
+  const [a, b] = d.root.children;
+  b.folded = true;
+  assert.deepEqual(m.move(d, ['a1'], { parent: 'gone' }), []);
+  assert.equal(a.children[0].id, 'a1');
+  m.move(d, ['a1'], { parent: 'b' });
+  assert.equal(b.folded, undefined, 'a folded branch opens for what is dropped on it');
+  b.image = { id: 'p', w: 9, h: 9 };
+  assert.deepEqual(m.moveImage(d, 'b', { parent: 'gone', onto: true }), []);
+  assert.equal(b.image.id, 'p');
+  m.addFloating(d, 100, 50, n('f', n('f1'), n('f2')));
+  assert.equal(m.remove(d, ['f'], { keepChildren: true }), 'f1');
+  assert.deepEqual(d.floating.map((x) => [x.id, x.x, x.y]), [['f1', 100, 50], ['f2', 100, 110]]);
+});
+
+test('copies keep the lines between copied topics', () => {
+  const d = doc(n('a', n('a1'), n('a2')), n('b'));
+  m.connect(d, 'a1', 'a2');
+  m.connect(d, 'a1', 'b');
+  const [id] = m.duplicate(d, ['a']);
+  const copy = d.root.children.find((c) => c.id === id);
+  assert.equal(d.links.length, 3);
+  assert.deepEqual([d.links[2].from, d.links[2].to], copy.children.map((c) => c.id));
+});
+
+test('loading keeps every tag and every level', () => {
+  const d = doc(n('a'));
+  d.root.children[0].tags = Array.from({ length: 30 }, (_, i) => `t${i}`);
+  let at = d.root.children[0];
+  for (let i = 0; i < 900; i += 1) { const next = n(`deep${i}`); at.children.push(next); at = next; }
+  const back = m.normalize(JSON.parse(JSON.stringify(d)));
+  assert.equal(back.root.children[0].tags.length, 30);
+  assert.equal(m.indexDoc(back).size, m.indexDoc(d).size);
+  assert.equal(m.indexDoc(m.normalize(back)).size, m.indexDoc(d).size);
+  layoutDoc(back, size);
+});
+
+test('dropping an unnamed topic keeps redo', () => {
+  const store = new m.Store(doc(n('a')));
+  store.change((d) => { d.root.children[0].text = 'changed'; });
+  store.undo();
+  store.change((d) => m.addChild(d, 'a'), { merge: 'new:1' });
+  store.rollback();
+  assert.ok(store.canRedo);
+  store.redo();
+  assert.equal(store.node('a').text, 'changed');
+});
+
+test('awkward files are read quickly and sizes in a workbook are not trusted', async () => {
+  const start = performance.now();
+  assert.equal(await sniff(new Blob([`${'<!-- a --> '.repeat(40)}${' '.repeat(300)}<p>`])), null);
+  assert.equal(await sniff(new Blob([`<?xml version="1.0"?><!-- by hand --><!DOCTYPE svg [ <!ENTITY a "b"> ]>\n<svg>`])), 'image/svg+xml');
+  assert.equal(parseOutline(`item${' '.repeat(50000)}more #a #b`)[0].tags.length, 2);
+  assert.ok(performance.now() - start < 500);
+  assert.throws(() => parseOutline('x\n'.repeat(20001)), /at once/);
+});
+
+test('a layout measures each topic a few times at most', () => {
+  let at = n('a');
+  const d = doc(at);
+  for (let i = 0; i < 190; i += 1) { const next = n(`k${i}`); at.children.push(next); at = next; }
+  let asked = 0;
+  layoutDoc(d, (id) => { asked += 1; return size(id); });
+  assert.ok(asked < 800, `${asked} measurements for 192 topics`);
+});

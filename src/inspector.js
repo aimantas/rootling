@@ -48,7 +48,7 @@ export function createInspector({ app, store, view, host }) {
         toggle('group', 'Group branch'),
         h('button', { type: 'button', ariaPressed: String(app.focus === store.current), data: { key: 'focus' }, onclick: () => app.toggleFocus() }, 'Focus branch')),
       h('div', { className: 'choices wide' },
-        h('button', { type: 'button', data: { key: 'image' }, onclick: () => app.pickImage() }, node.image ? 'Change image' : 'Add image'),
+        h('button', { type: 'button', data: { key: 'image' }, onclick: () => app.pickImage(Boolean(node.image)) }, node.image ? 'Change image' : 'Add image'),
         h('button', { type: 'button', data: { key: 'details' }, onclick: () => app.run('details') }, 'Note and link')),
     ];
   }

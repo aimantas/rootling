@@ -44,12 +44,14 @@ export const LANDING = 92;
 /** Every place a dragged topic could land, as sibling gaps and empty child spots. */
 export function slots(boxes, { excluded = new Set(), folded = () => false, split = false } = {}) {
   const out = [];
+  const under = new Map();
+  for (const box of boxes.values()) if (box.parent) (under.get(box.parent) ?? under.set(box.parent, []).get(box.parent)).push(box);
   for (const box of boxes.values()) {
     if (excluded.has(box.id) || folded(box.id)) continue;
     const down = box.axis === 'y';
     const { reach } = box;
     const dirs = down ? [1] : box.side !== 0 ? [box.side] : split && box.kind === 'root' ? [1, -1] : [1];
-    const all = childrenOf(boxes, box.id).filter((k) => !excluded.has(k.id));
+    const all = (under.get(box.id) ?? []).filter((k) => !excluded.has(k.id));
     for (const dir of dirs) {
       const kids = all.filter((k) => down || k.side === dir);
       // `inner` runs away from the parent, `cross` runs along the row of siblings.

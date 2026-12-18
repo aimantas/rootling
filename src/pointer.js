@@ -58,6 +58,8 @@ export function attachPointer({ canvas, view, store, app }) {
       return;
     }
     if (!act || e.pointerId !== act.start.id) return;
+    // The button was let go where this page could not see it.
+    if (e.pointerType === 'mouse' && !e.buttons) { cancel(); return; }
     const far = Math.hypot(e.clientX - act.start.x, e.clientY - act.start.y) > SLOP;
     if (!act.moved && !far) return;
     if (!act.moved) begin(e);
@@ -68,7 +70,7 @@ export function attachPointer({ canvas, view, store, app }) {
   function begin(e) {
     act.moved = true;
     // Captured only now, so that plain clicks and double-clicks still reach the topic.
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* Already released. */ }
     act.prev = { x: act.start.x, y: act.start.y };
     if (act.kind === 'press') {
       const { doc } = store;
@@ -191,7 +193,8 @@ export function attachPointer({ canvas, view, store, app }) {
     update();
   }
 
-  canvas.addEventListener('pointerup', (e) => {
+  // On the window, because a short press can end just outside the canvas.
+  addEventListener('pointerup', (e) => {
     touches.delete(e.pointerId);
     if (touches.size < 2) pinch = null;
     if (!act || e.pointerId !== act.start.id) return;
@@ -223,11 +226,12 @@ export function attachPointer({ canvas, view, store, app }) {
     }
   });
 
-  canvas.addEventListener('pointercancel', (e) => {
+  addEventListener('pointercancel', (e) => {
     touches.delete(e.pointerId);
     pinch = null;
     cancel();
   });
+  addEventListener('blur', () => cancel());
 
   function finish() {
     clearInterval(act?.timer);
@@ -245,13 +249,16 @@ export function attachPointer({ canvas, view, store, app }) {
     const was = act;
     was.ghost?.remove();
     if (was.kind === 'resize' && was.moved) {
-      store.node(was.id).image = was.before;
+      const node = store.node(was.id);
+      if (node) node.image = was.before;
       view.render({ animate: false });
+      app.save();
     }
     if (was.kind === 'bend' && was.moved) {
       if (was.before) was.link.bend = was.before;
       else delete was.link.bend;
       view.redraw();
+      app.save();
     }
     finish();
     return was.moved === true;
@@ -300,5 +307,5 @@ export function attachPointer({ canvas, view, store, app }) {
     scale = e.scale;
   });
 
-  return { cancel };
+  return { cancel, get busy() { return act !== null; } };
 }

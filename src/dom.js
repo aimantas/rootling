@@ -41,7 +41,10 @@ export function well(name, hex, on, pick, key) {
     pick(input.value, merge);
   };
   input.addEventListener('input', () => { tint.busy = true; run(); });
-  input.addEventListener('change', () => { run(); tint.busy = false; tint.done(); });
+  const end = () => { if (tint.busy) { tint.busy = false; tint.done(); } };
+  input.addEventListener('change', () => { run(); tint.busy = true; end(); });
+  // A picker can be dismissed without a last change.
+  input.addEventListener('blur', end);
   return el;
 }
 

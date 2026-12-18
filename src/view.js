@@ -39,6 +39,7 @@ export class View {
     this.editing = null;
     this.dimmed = null;
     this.quick = false;
+    this.wide = canvas.clientWidth;
   }
 
   // Camera --------------------------------------------------------------------
@@ -77,6 +78,14 @@ export class View {
     this.onCamera?.(this.cam);
   }
 
+  /** Keep the middle of the map in the middle when the window or a panel changes the width. */
+  resized() {
+    const dx = (this.canvas.clientWidth - this.wide) / 2;
+    this.wide = this.canvas.clientWidth;
+    if (this.#glide) for (const cam of [this.#glide.from, this.#glide.to]) cam.x += dx;
+    else if (dx) this.panBy(dx, 0);
+  }
+
   panBy(dx, dy) { this.setCamera({ x: this.cam.x + dx, y: this.cam.y + dy }); }
 
   zoomAt(factor, clientX, clientY, smooth = false) {
@@ -94,6 +103,7 @@ export class View {
 
   fit(smooth = true, b = this.layout.bounds) {
     const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.wide = w;
     const { top, bottom, side } = this.inset;
     const k = clamp(Math.min((w - side * 2) / (b.w || 1), (h - top - bottom) / (b.h || 1)), 0.15, 1.15);
     this.setCamera({ k, x: w / 2 - (b.x + b.w / 2) * k, y: top + (h - top - bottom) / 2 - (b.y + b.h / 2) * k }, smooth);
@@ -103,6 +113,7 @@ export class View {
     const b = this.layout.boxes.get(id);
     if (!b) return;
     const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.wide = w;
     this.setCamera({ x: w / 2 - (b.x + b.w / 2) * this.cam.k, y: h / 2 - (b.y + b.h / 2) * this.cam.k }, smooth);
   }
 

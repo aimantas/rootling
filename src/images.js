@@ -8,7 +8,7 @@ const SHOWN = 220;
 
 /** Work out the picture type from the file's own bytes, since names and types are often missing. */
 export async function sniff(blob) {
-  const bytes = new Uint8Array(await blob.slice(0, 512).arrayBuffer());
+  const bytes = new Uint8Array(await blob.slice(0, 4096).arrayBuffer());
   // One character per byte. TextDecoder has no true Latin-1 and would change the PNG signature.
   const text = String.fromCharCode(...bytes);
   if (text.startsWith('\x89PNG')) return 'image/png';
@@ -20,8 +20,20 @@ export async function sniff(blob) {
     if (/avi[fs]/.test(text.slice(8, 32))) return 'image/avif';
     if (/hei[cxfs]|mif1/.test(text.slice(8, 32))) return 'image/heic';
   }
-  if (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(text)) return 'image/svg+xml';
-  return null;
+  return startsSvg(text.replace(/^\xef\xbb\xbf/, '')) ? 'image/svg+xml' : null;
+}
+
+/** Skip the declaration, comments and doctype one at a time, then look for the drawing itself. */
+function startsSvg(text) {
+  let rest = text.trimStart();
+  for (;;) {
+    const doctype = /^<!doctype svg[^>[]*(\[?)/i.exec(rest);
+    const close = rest.startsWith('<?') ? '?>' : rest.startsWith('<!--') ? '-->' : doctype ? (doctype[1] ? ']>' : '>') : null;
+    if (!close) return /^<svg[\s>]/i.test(rest);
+    const at = rest.indexOf(close);
+    if (at < 0) return false;
+    rest = rest.slice(at + close.length).trimStart();
+  }
 }
 
 async function decode(blob) {
@@ -45,7 +57,8 @@ async function shrink(img, w, h, type) {
   return webp?.type === 'image/webp' ? webp : encode(type === 'image/jpeg' ? type : 'image/png');
 }
 
-async function nameOf(blob) {
+/** A name made from the picture's bytes, so the same picture is stored once. */
+export async function nameOf(blob) {
   if (!globalThis.crypto?.subtle) return uid() + uid();
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
   return [...hash.slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -71,18 +84,22 @@ export async function addImage(file) {
 const urls = new Map();
 /** A link an <img> can use, or null when the picture is missing. */
 export function imageUrl(id) {
-  if (!urls.has(id)) urls.set(id, getImage(id).then((blob) => blob && URL.createObjectURL(blob), () => null));
+  // A drawing can hold scripts. As a data: link it cannot reach this site's maps, even when opened on its own.
+  const link = (blob) => blob && (blob.type === 'image/svg+xml' ? asDataUrl(blob) : URL.createObjectURL(blob));
+  if (!urls.has(id)) urls.set(id, getImage(id).then(link).catch(() => null));
   return urls.get(id);
 }
 
+const asDataUrl = (blob) => new Promise((done, fail) => {
+  const reader = new FileReader();
+  reader.onload = () => done(reader.result);
+  reader.onerror = () => fail(reader.error);
+  reader.readAsDataURL(blob);
+});
+
 export async function dataUrl(id) {
   const blob = await getImage(id);
-  return blob && new Promise((done, fail) => {
-    const reader = new FileReader();
-    reader.onload = () => done(reader.result);
-    reader.onerror = () => fail(reader.error);
-    reader.readAsDataURL(blob);
-  });
+  return blob && asDataUrl(blob);
 }
 
 /** Turn an embedded data: picture back into a file. */

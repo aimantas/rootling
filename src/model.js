@@ -14,7 +14,7 @@ export const SPACINGS = ['compact', 'normal', 'roomy'];
 export const LINES = ['curved', 'straight', 'angled'];
 export const SHAPES = ['line', 'box', 'pill', 'plain'];
 export const SIZES = ['s', 'm', 'l', 'xl'];
-const MAX_DEPTH = 200;
+const MAX_DEPTH = 400;
 
 export const uid = () => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
 
@@ -59,10 +59,18 @@ export function topmost(doc, ids) {
   return out;
 }
 
-export function cloneNode(node) {
-  const copy = structuredClone(node);
-  walk(copy, (n) => { n.id = uid(); });
-  return copy;
+/** Copy topics under new ids, along with the lines that run between them. */
+export function copyTopics(nodes, links = []) {
+  const ids = new Map();
+  const copies = nodes.map((node) => {
+    const copy = structuredClone(node);
+    walk(copy, (n) => { ids.set(n.id, uid()); n.id = ids.get(n.id); });
+    return copy;
+  });
+  return {
+    nodes: copies,
+    links: links.filter((l) => ids.has(l.from) && ids.has(l.to)).map((l) => ({ ...structuredClone(l), id: uid(), from: ids.get(l.from), to: ids.get(l.to) })),
+  };
 }
 
 function listHolding(doc, id) {
@@ -152,8 +160,12 @@ export function move(doc, ids, target, { copy = false } = {}) {
   const index = indexDoc(doc);
   const top = topmost(doc, ids).filter((id) => id !== doc.root.id || copy);
   if (!top.length) return [];
+  // Nothing is taken out of the map before its new place is known to exist.
+  if (target.parent && !index.has(target.parent)) return [];
   if (target.parent && !copy && top.some((id) => contains(index.get(id).node, target.parent))) return [];
-  const nodes = top.map((id) => (copy ? cloneNode(index.get(id).node) : detach(doc, id)));
+  const copied = copy && copyTopics(top.map((id) => index.get(id).node), doc.links);
+  if (copied) doc.links.push(...copied.links);
+  const nodes = copied ? copied.nodes : top.map((id) => detach(doc, id));
   // What was moved stays in sight, so it can be selected and moved again.
   if (target.parent) delete index.get(target.parent)?.node.folded;
   let { after } = target;
@@ -186,6 +198,13 @@ export function remove(doc, ids, { keepChildren = false } = {}) {
     if (keepChildren && home && victim.children.length) {
       next = victim.children[0].id;
       for (const child of [...victim.children]) insert(doc, child, { parent: home.id, before: id, side: victim.side });
+    } else if (keepChildren && victim.children.length) {
+      // Under a floating topic there is no parent to move up to, so its children float themselves.
+      next = victim.children[0].id;
+      victim.children.forEach((child, i) => {
+        if (victim.color != null) child.color ??= victim.color;
+        addFloating(doc, victim.x, victim.y + i * 60, child);
+      });
     }
     detach(doc, id);
   }
@@ -242,9 +261,12 @@ export function outdent(doc, ids) {
 
 export function duplicate(doc, ids) {
   const index = indexDoc(doc);
-  return topmost(doc, ids).filter((id) => id !== doc.root.id).map((id) => {
+  const top = topmost(doc, ids).filter((id) => id !== doc.root.id);
+  const { nodes, links } = copyTopics(top.map((id) => index.get(id).node), doc.links);
+  doc.links.push(...links);
+  return top.map((id, i) => {
     const { node, parent } = index.get(id);
-    const copy = cloneNode(node);
+    const copy = nodes[i];
     if (!parent) return addFloating(doc, node.x + 40, node.y + 60, copy);
     return insert(doc, copy, { parent: parent.id, after: id, side: node.side });
   });
@@ -287,7 +309,7 @@ export function placeImages(doc, images, drop) {
 export function moveImage(doc, from, drop) {
   const index = indexDoc(doc);
   const source = index.get(from)?.node;
-  if (!source?.image || drop.parent === from && drop.onto) return [];
+  if (!source?.image || (drop.parent === from && drop.onto) || (drop.parent && !index.has(drop.parent))) return [];
   const { image } = source;
   const target = drop.onto && index.get(drop.parent)?.node;
   if (target?.image) {
@@ -332,6 +354,16 @@ export function normalize(raw) {
   if (!raw || typeof raw !== 'object' || !raw.root) throw new Error('This file does not contain a map.');
   const seen = new Set();
   const num = (v) => (Number.isFinite(v) ? v : 0);
+  // Past the deepest level topics are put side by side, so that none are lost.
+  const level = (kids) => {
+    const out = [];
+    for (const todo = [...kids]; todo.length;) {
+      const n = todo.shift();
+      out.push({ ...n, children: [] });
+      if (Array.isArray(n?.children)) todo.unshift(...n.children);
+    }
+    return out;
+  };
   const clean = (n, depth) => {
     const id = validId(n?.id) && !seen.has(n.id) ? n.id : uid();
     seen.add(id);
@@ -347,14 +379,14 @@ export function normalize(raw) {
     if (validId(n?.image?.id) && n.image.w > 0 && n.image.h > 0) {
       node.image = { id: n.image.id, w: Math.min(1200, num(n.image.w)), h: Math.min(2400, num(n.image.h)) };
     }
-    const tags = Array.isArray(n?.tags) ? [...new Set(n.tags.map(cleanTag).filter(Boolean))].slice(0, 20) : [];
+    const tags = Array.isArray(n?.tags) ? [...new Set(n.tags.map(cleanTag).filter(Boolean))] : [];
     if (tags.length) node.tags = tags;
     if (typeof n?.due === 'string' && /^\d{4}-\d\d-\d\d$/.test(n.due)) node.due = n.due;
     if (Number.isFinite(n?.progress)) node.progress = Math.round(Math.min(100, Math.max(0, n.progress)));
     if (SIZES.includes(n?.size) && n.size !== 'm') node.size = n.size;
     if (SHAPES.includes(n?.shape)) node.shape = n.shape;
     for (const flag of ['group', 'bold', 'italic']) if (n?.[flag] === true) node[flag] = true;
-    if (depth < MAX_DEPTH && Array.isArray(n?.children)) node.children = n.children.map((c) => clean(c, depth + 1));
+    if (Array.isArray(n?.children)) node.children = (depth < MAX_DEPTH ? n.children : level(n.children)).map((c) => clean(c, depth + 1));
     return node;
   };
   const doc = createDoc(String(raw.title || raw.root.text || 'Untitled map'));
@@ -371,7 +403,7 @@ export function normalize(raw) {
   doc.links = (Array.isArray(raw.links) ? raw.links : [])
     .filter((l) => l && seen.has(l.from) && seen.has(l.to) && l.from !== l.to)
     .map((l) => ({
-      id: uid(), from: l.from, to: l.to,
+      id: validId(l.id) ? l.id : uid(), from: l.from, to: l.to,
       ...(l.label ? { label: String(l.label) } : {}),
       ...(l.bend ? { bend: { x: num(l.bend.x), y: num(l.bend.y) } } : {}),
     }));
@@ -412,7 +444,7 @@ export class Store {
     this.index = indexDoc(this.doc);
     this.doc.links = this.doc.links.filter((l) => this.index.has(l.from) && this.index.has(l.to));
     if (JSON.stringify(this.doc) !== before) {
-      if (!merge || this.#past.at(-1)?.merge !== merge) this.#past.push({ doc: before, selection, merge });
+      if (!merge || this.#past.at(-1)?.merge !== merge) this.#past.push({ doc: before, selection, merge, future: merge ? this.#future : [] });
       if (this.#past.length > 200) this.#past.shift();
       this.#future = [];
     }
@@ -436,8 +468,10 @@ export class Store {
   #travel(from, to) {
     const step = from.pop();
     if (!step) return;
-    to?.push({ doc: JSON.stringify(this.doc), selection: [...this.selection] });
-    this.doc = JSON.parse(step.doc);
+    if (to) to.push({ doc: JSON.stringify(this.doc), selection: [...this.selection] });
+    else this.#future = step.future;
+    // The map may have been saved under another id since then.
+    this.doc = Object.assign(JSON.parse(step.doc), { id: this.doc.id });
     this.index = indexDoc(this.doc);
     this.selection = step.selection;
     this.#tidySelection();

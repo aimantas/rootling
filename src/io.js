@@ -4,6 +4,8 @@ import { createDoc, createNode, normalize, safeHref, walk } from './model.js';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export { esc as escapeXml };
 
+const MOST = 20000;
+
 // Markdown ------------------------------------------------------------------
 
 function line(node) {
@@ -33,6 +35,7 @@ export function parseOutline(text) {
   const forest = [];
   const stack = [];
   let heading = 0;
+  let count = 0;
   for (const rawLine of text.replace(/\r\n?/g, '\n').split('\n')) {
     if (!rawLine.trim()) continue;
     const quote = rawLine.match(/^\s*>\s?(.*)$/);
@@ -47,20 +50,24 @@ export function parseOutline(text) {
     const rank = title ? title[1].length - 10 : heading ? width + 1 : width;
     if (title) heading = title[1].length;
     let body = title ? title[2] : rawLine.trim().replace(/^([-*+•]|\d+[.)])\s+/, '');
+    if ((count += 1) > MOST) throw new Error(`Rootling can read up to ${MOST.toLocaleString()} topics at once.`);
     const node = createNode();
     const task = body.match(/^\[([ xX])\]\s+(.*)$/);
     if (task) {
       node.task = task[1] === ' ' ? 'todo' : 'done';
       [, , body] = task;
     }
-    const tags = body.match(/^(.*?)((?:\s+#\p{L}[\p{L}\p{N}_-]*)+)$/u);
-    if (tags) {
-      node.tags = tags[2].trim().split(/\s+/).map((t) => t.slice(1));
-      [, body] = tags;
+    // Tags and the date are taken off the end one by one, which stays quick on very long lines.
+    for (let tag; (tag = /\s#(\p{L}[\p{L}\p{N}_-]*)$/u.exec(body));) {
+      (node.tags ??= []).unshift(tag[1]);
+      body = body.slice(0, tag.index).trimEnd();
     }
-    const due = body.match(/^(.*?)\s+\(due (\d{4}-\d\d-\d\d)\)$/);
-    if (due) [, body, node.due] = due;
-    const link = body.match(/^\[(.+)\]\((\S+)\)$/);
+    const due = /\s\(due (\d{4}-\d\d-\d\d)\)$/.exec(body);
+    if (due) {
+      [, node.due] = due;
+      body = body.slice(0, due.index).trimEnd();
+    }
+    const link = body.length < 5000 && body.match(/^\[(.+)\]\((\S+)\)$/);
     if (link && safeHref(link[2])) {
       node.href = safeHref(link[2]);
       [, body] = link;
@@ -121,22 +128,30 @@ export function parseOpml(text) {
 
 // XMind workbooks (a zip holding content.json) --------------------------------
 
-async function unzip(buffer, name, { binary = false } = {}) {
+async function unzip(buffer, name, budget, { binary = false } = {}) {
   const view = new DataView(buffer);
   let end = buffer.byteLength - 22;
   while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end -= 1;
   if (end < 0) throw new Error('This file is not a valid workbook.');
   let at = view.getUint32(end + 16, true);
   for (let i = view.getUint16(end + 10, true); i > 0; i -= 1) {
-    const [method, packed, full] = [view.getUint16(at + 10, true), view.getUint32(at + 20, true), view.getUint32(at + 24, true)];
+    const [method, packed] = [view.getUint16(at + 10, true), view.getUint32(at + 20, true)];
     const [n, extra, comment] = [28, 30, 32].map((o) => view.getUint16(at + o, true));
     if (new TextDecoder().decode(new Uint8Array(buffer, at + 46, n)) === name) {
-      if (full > 50e6) throw new Error('This workbook is too large to open.');
+      if (method !== 0 && method !== 8) throw new Error('This workbook is packed in a way Rootling cannot read.');
       const local = view.getUint32(at + 42, true);
       const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
       const bytes = new Uint8Array(buffer, start, packed);
-      const plain = new Response(method === 0 ? bytes : new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')));
-      return binary ? plain.blob() : plain.text();
+      const packedStream = new Blob([bytes]).stream();
+      const reader = (method === 0 ? packedStream : packedStream.pipeThrough(new DecompressionStream('deflate-raw'))).getReader();
+      const parts = [];
+      // The sizes written in the file cannot be trusted, so what comes out is counted.
+      for (let part; !(part = await reader.read()).done;) {
+        budget.left -= part.value.length;
+        if (budget.left < 0) { reader.cancel(); throw new Error('This workbook is too large to open.'); }
+        parts.push(part.value);
+      }
+      return binary ? new Blob(parts) : new Blob(parts).text();
     }
     at += 46 + n + extra + comment;
   }
@@ -145,14 +160,15 @@ async function unzip(buffer, name, { binary = false } = {}) {
 
 /** `keepImage` stores a picture and returns its { id, w, h }; without it pictures are skipped. */
 export async function parseXmind(buffer, keepImage = null) {
-  const json = await unzip(buffer, 'content.json');
+  const budget = { left: 300e6 };
+  const json = await unzip(buffer, 'content.json', budget);
   if (!json) throw new Error('This workbook uses an older format. Re-save it in a current XMind version first.');
   const sheets = JSON.parse(json);
   const images = new Map();
   const collect = async (t) => {
     const src = t?.image?.src?.replace(/^xap:/, '');
     if (src && keepImage && !images.has(src)) {
-      const blob = await unzip(buffer, src, { binary: true });
+      const blob = await unzip(buffer, src, budget, { binary: true });
       images.set(src, blob && await keepImage(blob).catch(() => null));
     }
     for (const c of [...(t?.children?.attached ?? []), ...(t?.children?.detached ?? [])]) await collect(c);

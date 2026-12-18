@@ -26,12 +26,13 @@ const store = new model.Store(sampleDoc());
 const view = new View(canvas, store);
 
 const app = {
-  store, view, picking: null, recall: new Map(), focus: null, filter: null, opened: false, flush,
+  store, view, picking: null, recall: new Map(), focus: null, filter: null, opened: false, swap: null, flush, save,
 
   run(id) {
     const c = byId.get(id);
     if (!c?.run || !this.allows(c)) return;
-    if (id !== 'edit') this.commitEdit();
+    // When an unnamed new topic was thrown away, the selection is an older topic the command was not meant for.
+    if (id !== 'edit' && this.commitEdit() === false && (c.needs || id === 'undo')) return;
     c.run(this);
   },
 
@@ -97,8 +98,7 @@ const app = {
     view.editing = id;
     this.draft = { id, merge, text, before: store.node(id).text };
     el.classList.add('editing');
-    text.contentEditable = 'plaintext-only';
-    if (text.contentEditable !== 'plaintext-only') text.contentEditable = 'true';
+    try { text.contentEditable = 'plaintext-only'; } catch { text.contentEditable = 'true'; }
     text.setAttribute('role', 'textbox');
     text.setAttribute('aria-label', 'Topic text');
     if (clear) text.textContent = '';
@@ -123,16 +123,18 @@ const app = {
     draft.text.removeAttribute('aria-label');
     if (el) el.look = null;
     canvas.focus({ preventScroll: true });
+    setTimeout(catchUp);
     return draft;
   },
 
+  /** Keep what was typed. Returns false when it was an empty new topic, which is dropped again. */
   commitEdit() {
-    if (!this.draft) return;
+    if (!this.draft) return true;
     const value = this.draft.text.innerText.replace(/ /g, ' ').replace(/\r/g, '').trim();
     const { id, merge, before } = this.closeEdit();
     if (!value && merge && !store.node(id)?.image) {
       store.rollback();
-      return;
+      return false;
     }
     store.change((doc) => {
       const node = model.indexDoc(doc).get(id)?.node;
@@ -140,6 +142,7 @@ const app = {
       node.text = value || (node.image ? '' : before);
       if (node === doc.root && doc.title === before) doc.title = node.text;
     }, { merge });
+    return true;
   },
 
   cancelEdit() {
@@ -294,12 +297,13 @@ const app = {
   },
 
   /** Store picture files and put them on the map. Without a place they go to the selected topic. */
-  async placeImages(files, drop) {
+  async placeImages(files, drop, swap = null) {
     const images = [];
     for (const file of files) {
       try { images.push(await addImage(file)); } catch (error) { toast(error.message); }
     }
     if (!images.length) return;
+    if (swap && store.node(swap)) { this.edit([swap], (n) => { [n.image] = images; }); return; }
     const r = canvas.getBoundingClientRect();
     const to = drop ?? (store.current ? { parent: store.current, onto: true } : view.toWorld(r.left + r.width / 2, r.top + r.height / 2));
     const ids = store.change((doc) => model.placeImages(doc, images, to)).filter(Boolean);
@@ -319,7 +323,11 @@ const app = {
     } else this.edit([id], (n) => { delete n.image; n.text ||= 'Topic'; });
   },
 
-  pickImage() { $('#image-file').click(); },
+  /** `swap` puts the chosen picture in place of the one the topic has. */
+  pickImage(swap = false) {
+    this.swap = swap ? store.current : null;
+    $('#image-file').click();
+  },
 
   // Advanced mode ---------------------------------------------------------------
 
@@ -423,6 +431,7 @@ const app = {
     view.els.get(this.picking.at)?.classList.remove('receiving');
     this.picking.at = id;
     if (id !== this.picking.from) view.els.get(id).classList.add('receiving');
+    canvas.setAttribute('aria-activedescendant', `t-${id}`);
     view.reveal(id);
   },
 
@@ -438,6 +447,7 @@ const app = {
     view.els.get(this.picking.at)?.classList.remove('receiving');
     this.picking = null;
     canvas.classList.remove('picking');
+    view.paintSelection();
     toast();
     return true;
   },
@@ -460,6 +470,7 @@ const app = {
     };
     input.addEventListener('blur', () => close(true));
     input.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
       if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(e.key === 'Enter'); }
     });
     document.body.append(input);
@@ -527,9 +538,15 @@ const app = {
 
   // Maps and files ------------------------------------------------------------
 
-  async show(doc) {
+  /** Put a map on the canvas. `at` is the stored revision it came from. */
+  async show(doc, at) {
     this.commitEdit();
-    await flush();
+    if (!await flush()) {
+      toast(`${store.doc.title} has changes that are not saved.`, 'Discard them', () => { settle(); this.show(doc, at); });
+      if (!library.visible) history.replaceState(null, '', `#${store.doc.id}`);
+      return;
+    }
+    settle(at);
     Object.assign(this, { focus: null, filter: null });
     this.recall.clear();
     store.load(doc);
@@ -563,8 +580,8 @@ const app = {
 
   async openMap(id) {
     if (this.opened && id === store.doc.id) { this.backToMap(); return; }
-    const doc = await storage.loadMap(id);
-    if (doc) await this.show(doc);
+    const stored = await storage.openMap(id).catch(() => null);
+    if (stored) await this.show(stored.doc, stored.rev);
     else {
       toast('That map is not in this browser.');
       if (!this.opened) await this.goHome();
@@ -573,15 +590,17 @@ const app = {
 
   /** Save a new map into a project, open it and get ready to name it. */
   async createMap(doc, project = null, { named = false, branch = false } = {}) {
-    await storage.saveMap(doc, { project }).then(() => saved(true), () => saved(false));
-    await this.show(doc);
+    const made = await storage.saveMap(doc, { project }).catch(() => null);
+    await this.show(doc, made?.rev);
+    if (store.doc !== doc) return;
+    if (!made) save();
     if (!named) this.beginEdit(doc.root.id, { all: true });
     // The centre already has its name, so typing goes on with the first branch.
     else if (branch) this.addChild();
   },
 
   async renameMap(id, title) {
-    if (id === store.doc.id) {
+    if (this.opened && id === store.doc.id) {
       store.change((doc) => { doc.title = title; });
       await flush();
     } else await storage.renameMap(id, title);
@@ -594,6 +613,7 @@ const app = {
     if (id === store.doc.id) {
       // Nothing is open any more, so the library stays until another map is chosen.
       this.opened = false;
+      settle();
       store.load(model.createDoc());
     }
     this.library.refresh();
@@ -602,8 +622,8 @@ const app = {
   },
 
   async saveTemplate() {
-    await storage.saveMap({ ...store.doc, id: model.uid() }, { template: true, project: null });
-    toast(`${store.doc.title} is in your templates`);
+    const done = await storage.saveMap({ ...store.doc, id: model.uid() }, { template: true, project: null }).catch(() => null);
+    toast(done ? `${store.doc.title} is in your templates` : 'This browser could not save the template.');
   },
 
   pickFile() { $('#file').click(); },
@@ -613,18 +633,18 @@ const app = {
     const kinds = await Promise.all(files.map((f) => (/\.(xmind|opml|xml|json|rootling|md|markdown|txt)$/i.test(f.name) ? null : sniff(f))));
     const pictures = files.filter((f, i) => kinds[i]);
     if (pictures.length && !this.library.visible) await this.placeImages(pictures, drop);
-    const project = this.library.visible ? this.library.project : (await storage.getMeta(store.doc.id))?.project ?? null;
+    const project = this.library.visible ? this.library.project : (await storage.getMeta(store.doc.id).catch(() => null))?.project ?? null;
     for (const file of files.filter((f, i) => !kinds[i])) {
       try {
         const { docs, restored } = await openFile(file);
         for (const doc of docs) {
           if (await storage.getMeta(doc.id)) doc.id = model.uid();
-          await storage.saveMap(doc, { project });
-          await this.show(doc);
+          const { rev: at } = await storage.saveMap(doc, { project });
+          await this.show(doc, at);
         }
-        if (restored) {
+        if (restored !== undefined) {
           applyTheme(storage.getPref('theme', null));
-          toast(`Restored ${restored} ${restored === 1 ? 'map' : 'maps'}`);
+          toast(restored ? `Restored ${restored} ${restored === 1 ? 'map' : 'maps'}` : 'Every map in that file is already here.');
         }
         if (docs.length > 1) toast(`Opened ${docs.length} maps`);
         if (!docs.length) this.library.refresh();
@@ -649,7 +669,7 @@ const app = {
       const [body, type, ext] = await {
         json: async () => [await mapFile(doc), 'application/json', 'json'],
         project: async () => [await backupFile(project.id), 'application/json', 'json'],
-        all: async () => [await backupFile(), 'application/json', 'json'],
+        all: async () => [await backupFile(null, kept === edits ? null : store.doc), 'application/json', 'json'],
         md: () => [toMarkdown(doc), 'text/markdown', 'md'],
         opml: () => [toOpml(doc), 'text/x-opml', 'opml'],
         svg: async () => [(await drawn(toSvg)).svg, 'image/svg+xml', 'svg'],
@@ -676,6 +696,8 @@ function offscreen(doc) {
   canvas.after(host);
   const copy = new View(host, new model.Store(doc));
   copy.theme = view.theme;
+  // The clone starts with the zoom of the open map.
+  copy.setCamera({ x: 0, y: 0, k: 1 });
   copy.render({ animate: false });
   return copy;
 }
@@ -683,61 +705,148 @@ function offscreen(doc) {
 // Saving ------------------------------------------------------------------------
 
 let timer = 0;
-let saving = Promise.resolve();
-const channel = new BroadcastChannel('rootling');
+let saving = Promise.resolve(true);
+// How many changes were made to the open map, and how many of those are stored.
+let edits = 0;
+let kept = 0;
+// The stored revision the open map is based on. Undefined when nothing is stored yet.
+let rev;
+// Another tab has saved a newer version of the open map.
+let behind = false;
 
 function save() {
+  edits += 1;
   clearTimeout(timer);
   timer = setTimeout(flush, 300);
 }
 
-/** Write pending changes now. Resolves once everything is stored. */
-function flush() {
-  if (!timer) return saving;
+/** Forget unsaved changes, because another map takes over from here. */
+function settle(at) {
   clearTimeout(timer);
-  timer = 0;
-  const { doc } = store;
-  saving = storage.saveMap(doc).then(() => {
-    saved(true);
-    if (!timer) storage.clearDraft();
-    channel.postMessage(doc.id);
-  }, () => saved(false));
+  kept = edits;
+  rev = at;
+  behind = false;
+  saved(true);
+  storage.clearDraft();
+}
+
+/** Write pending changes now. Resolves to false while something could not be stored. */
+function flush() {
+  clearTimeout(timer);
+  saving = saving.then(write);
   return saving;
 }
+
+async function write() {
+  while (kept < edits) {
+    const [n, { doc }] = [edits, store];
+    try {
+      const done = await storage.saveMap(doc, {}, rev);
+      if (!done.clash) {
+        ({ rev } = done);
+        kept = n;
+      } else if (done.clash.doc && storage.same(done.clash.doc, doc)) {
+        ({ rev } = done.clash);
+        kept = n;
+      } else await split(!done.clash.doc);
+    } catch {
+      saved(false);
+      return false;
+    }
+  }
+  saved(true);
+  storage.clearDraft();
+  return true;
+}
+
+/** The map changed in two tabs at once. This tab's version goes on as a map of its own, so neither is lost. */
+async function split(gone) {
+  const { id, title } = store.doc;
+  const project = (await storage.getMeta(id))?.project ?? null;
+  store.doc.id = model.uid();
+  if (!gone) store.doc.title = `${title} (copy)`;
+  const n = edits;
+  ({ rev } = await storage.saveMap(store.doc, { project }));
+  kept = n;
+  behind = false;
+  if (!library.visible) history.replaceState(null, '', `#${store.doc.id}`);
+  drawStrip();
+  toast(gone ? `${title} was deleted in another tab. Your changes are kept as a new map.`
+    : `${title} also changed in another tab. Your version is kept as ${store.doc.title}.`, 'OK', () => {});
+}
+
+/** Show what another tab saved, as soon as nothing here is in the middle of changing. */
+async function catchUp() {
+  const quiet = () => behind && app.opened && kept === edits && !view.editing && !pointer.busy;
+  if (!quiet()) return;
+  const { id } = store.doc;
+  const now = await storage.openMap(id).catch(() => null);
+  if (!now || !quiet() || store.doc.id !== id) return;
+  behind = false;
+  rev = now.rev;
+  const keep = store.selection;
+  store.load(now.doc);
+  store.select(keep);
+  view.render();
+  drawAll();
+}
+
+storage.onChange(({ id, gone }) => {
+  if (library.visible) library.refresh();
+  if (!app.opened || id !== store.doc.id) return;
+  if (!gone) {
+    behind = true;
+    catchUp();
+  } else if (kept === edits && !view.editing) {
+    const { title } = store.doc;
+    app.opened = false;
+    settle();
+    store.load(model.createDoc());
+    app.goHome();
+    toast(`${title} was deleted in another tab.`);
+  }
+});
 
 /** A failed save stays on screen until one works, because the only copy is in this tab. */
 function saved(ok) { $('#unsaved').hidden = ok; }
 $('#unsaved').addEventListener('click', () => app.download('json'));
+addEventListener('beforeunload', (e) => { if (!$('#unsaved').hidden) e.preventDefault(); });
+
+/** The open map including text still being typed into a topic or a note. */
+function asTyped() {
+  const doc = structuredClone(store.doc);
+  const index = model.indexDoc(doc);
+  if (app.draft) { const node = index.get(app.draft.id)?.node; if (node) node.text = app.draft.text.innerText.trim() || node.text; }
+  const note = $('#details').matches(':popover-open') && index.get($('#details').dataset.id)?.node;
+  if (note && $('#detail-note').value.trim()) note.note = $('#detail-note').value.trim();
+  return doc;
+}
 
 // A closing tab may not finish a database write, so leave a copy that the next visit picks up.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
-  if (timer) storage.leaveDraft(store.doc);
+  if (!document.hidden) {
+    if (kept === edits) storage.clearDraft();
+    catchUp();
+    return;
+  }
+  if (app.opened && (kept < edits || app.draft || $('#details').matches(':popover-open'))) storage.leaveDraft(asTyped(), rev);
   flush();
 });
 addEventListener('pagehide', () => {
   app.commitEdit();
-  if (timer) storage.leaveDraft(store.doc);
+  if ($('#details').matches(':popover-open')) app.saveDetails();
+  if (kept < edits) storage.leaveDraft(store.doc, rev);
   flush();
 });
-
-channel.onmessage = async ({ data }) => {
-  // The same map was changed in another tab.
-  if (data !== store.doc.id || view.editing || timer) return;
-  const doc = await storage.loadMap(data);
-  if (!doc || doc.id !== store.doc.id) return;
-  const keep = store.selection;
-  store.load(doc);
-  store.select(keep);
-  view.render();
-  drawAll();
-};
 
 // Interface ---------------------------------------------------------------------
 
 let toastTimer = 0;
 function toast(message = '', action, run) {
   const el = $('#toast');
+  // Everything outside an open dialog is out of reach, the toast's button included.
+  const home = document.querySelector('dialog[open]') ?? document.body;
+  if (el.parentNode !== home) home.append(el);
   clearTimeout(toastTimer);
   el.replaceChildren(...(message ? [message] : []));
   if (action) {
@@ -959,13 +1068,14 @@ function choose(i) {
 }
 $('#finder-input').addEventListener('input', drawFinder);
 $('#finder-input').addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
   const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (move) { e.preventDefault(); point(active + move); }
-  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); choose(active); }
+  if (e.key === 'Enter') { e.preventDefault(); choose(active); }
 });
 for (const d of document.querySelectorAll('dialog')) {
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
-  d.addEventListener('close', () => { if (!view.editing) canvas.focus({ preventScroll: true }); });
+  d.addEventListener('close', () => { if (d.contains($('#toast'))) document.body.append($('#toast')); if (!view.editing) canvas.focus({ preventScroll: true }); });
 }
 
 $('#title').addEventListener('click', () => app.showMaps());
@@ -974,10 +1084,10 @@ $('#details').addEventListener('toggle', (e) => {
   if (e.newState === 'closed') { app.saveDetails(); canvas.focus({ preventScroll: true }); }
 });
 $('#details').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && (e.target.id === 'detail-link' || e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#details').hidePopover(); }
+  if (e.key === 'Enter' && !e.isComposing && (e.target.id === 'detail-link' || e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#details').hidePopover(); }
 });
 $('#file').addEventListener('change', (e) => { app.openFiles([...e.target.files]); e.target.value = ''; });
-$('#image-file').addEventListener('change', (e) => { app.placeImages([...e.target.files]); e.target.value = ''; });
+$('#image-file').addEventListener('change', (e) => { app.placeImages([...e.target.files], undefined, app.swap); e.target.value = ''; });
 
 // Keyboard ----------------------------------------------------------------------
 
@@ -986,6 +1096,8 @@ const pointer = attachPointer({ canvas, view, store, app });
 document.addEventListener('keydown', (e) => {
   // A held key moves faster than an animation, so positions jump instead.
   view.quick = e.repeat;
+  // Already dealt with, for example Enter in the finder, which may have opened a topic for typing.
+  if (e.defaultPrevented) return;
   if (app.draft) {
     if (e.isComposing || e.keyCode === 229) return;
     const combo = comboOf(e);
@@ -999,7 +1111,10 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (library.visible) {
-    const c = byKey.get(comboOf(e));
+    const combo = comboOf(e);
+    // In a text field Alt types letters such as ñ.
+    if (e.isComposing || (e.target.matches('input, textarea, select') && !/^(Mod|F\d)/.test(combo))) return;
+    const c = byKey.get(combo);
     if (['new', 'open', 'help'].includes(c?.id) && !document.querySelector('dialog[open]')) { e.preventDefault(); c.run(app); }
     return;
   }
@@ -1037,33 +1152,42 @@ for (const kind of ['copy', 'cut']) {
     const nodes = model.topmost(store.doc, store.selection).map((id) => store.node(id));
     e.preventDefault();
     e.clipboardData.setData('text/plain', nodes.length === 1 && !nodes[0].children.length ? nodes[0].text : toOutline(nodes));
-    e.clipboardData.setData(CLIP, JSON.stringify(nodes));
+    const { links } = store.doc;
+    e.clipboardData.setData(CLIP, JSON.stringify({ nodes, links }));
     if (kind === 'cut') app.remove();
   });
 }
 
-function addForest(nodes, parent) {
+function addForest(nodes, parent, links = []) {
   const ids = store.change((doc) => {
     const home = model.indexDoc(doc).get(parent)?.node;
     if (home) delete home.folded;
+    doc.links.push(...links);
     return nodes.map((n) => model.insert(doc, n, { parent }));
   });
   app.select(ids);
 }
 
+/** Topics in pasted or dropped text, or none when there is more than a map can hold. */
+function outlineOf(text) {
+  try { return parseOutline(text); } catch (error) { toast(error.message); return []; }
+}
+
 document.addEventListener('paste', (e) => {
   if (!free()) return;
   if (e.clipboardData.files.length) { e.preventDefault(); app.openFiles([...e.clipboardData.files]); return; }
-  let nodes = [];
+  let [nodes, links] = [[], []];
   try {
-    const clip = JSON.parse(e.clipboardData.getData(CLIP) || '[]');
-    nodes = clip.map((raw) => model.cloneNode(model.normalize({ root: raw }).root));
-    for (const n of nodes) { delete n.side; for (const c of n.children) { delete c.side; delete c.color; } }
+    const clip = JSON.parse(e.clipboardData.getData(CLIP) || 'null');
+    // Checked like any file, two levels down, where topics carry no side of their own.
+    const safe = clip && model.normalize({ root: { children: [{ children: clip.nodes }] }, links: clip.links });
+    if (safe) ({ nodes, links } = model.copyTopics(safe.root.children[0].children, safe.links));
+    for (const n of nodes) delete n.side;
   } catch { /* Not ours, read it as text. */ }
-  if (!nodes.length) nodes = parseOutline(e.clipboardData.getData('text/plain'));
+  if (!nodes.length) nodes = outlineOf(e.clipboardData.getData('text/plain'));
   if (!nodes.length) return;
   e.preventDefault();
-  addForest(nodes, store.current ?? store.doc.root.id);
+  addForest(nodes, store.current ?? store.doc.root.id, links);
 });
 
 const carriesPicture = (data) => [...data.items].some((i) => i.type.startsWith('image/')) || (!data.items.length && data.types.includes('Files'));
@@ -1103,7 +1227,7 @@ addEventListener('drop', async (e) => {
     else toast('That site does not share its pictures. Save the image, then drop the file here.');
     return;
   }
-  const nodes = parseOutline(text);
+  const nodes = outlineOf(text);
   if (!nodes.length) return;
   if (spot.onto) addForest(nodes, spot.parent);
   else app.select(store.change((doc) => nodes.map((n, i) => (spot.parent ? model.insert(doc, n, { ...spot, after: i ? nodes[i - 1].id : spot.after }) : model.addFloating(doc, spot.x, spot.y + i * 60, n)))));
@@ -1114,10 +1238,20 @@ addEventListener('drop', async (e) => {
 // On a phone the Advanced panel covers the bottom of the map.
 view.covered = () => (phone.matches ? $('#inspector').offsetHeight : 0);
 view.onCamera = (cam) => { $('#zoom').textContent = `${Math.round(cam.k * 100)}%`; };
+/** A topic hidden in a folded branch stands in for that branch. */
+function visible(id) {
+  let at = id;
+  while (at && !view.layout.boxes.has(at)) at = store.index.get(at)?.parent?.id;
+  return at;
+}
 store.subscribe((event) => {
-  if (event.loaded) return;
+  if (event.loaded) { pointer.cancel(); return; }
   if (event.changed) {
+    // A drag aims at places in the map as it was before this change.
+    pointer.cancel();
     view.render();
+    const { boxes } = view.layout;
+    if (store.selection.some((id) => !boxes.has(id))) store.select(store.selection.map(visible));
     if (app.focus || app.filter) app.applyDim();
     save();
     drawStyle();
@@ -1156,9 +1290,4 @@ addEventListener('popstate', () => { app.commitEdit(); route(); });
 await route();
 document.body.classList.remove('booting');
 view.fit(false);
-let width = canvas.clientWidth;
-new ResizeObserver(() => {
-  // Keep the middle of the map in the middle when the window or the outline changes.
-  view.panBy((canvas.clientWidth - width) / 2, 0);
-  width = canvas.clientWidth;
-}).observe(canvas);
+new ResizeObserver(() => view.resized()).observe(canvas);

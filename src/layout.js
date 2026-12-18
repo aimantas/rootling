@@ -77,13 +77,14 @@ function placeAcross(boxes, tree, treeKind, cx, cy, sizeOf, gap, split) {
     ];
     for (const [dir, kids] of lanes) {
       const next = dir > 0 ? x + w + gap[kind][0] : x - gap[kind][0];
-      let top = y - stack(kids, kind) / 2;
+      let top = y - (kids.reduce((sum, k) => sum + span.get(k.id), 0) + Math.max(0, kids.length - 1) * gap[kind][1]) / 2;
       for (const [i, kid] of kids.entries()) {
         put(kid, kindBelow(kind), node.id, depth + 1, dir, next, top + span.get(kid.id) / 2, portOf(i, kids));
         top += span.get(kid.id) + gap[kind][1];
       }
     }
   };
+  measure(tree, treeKind);
   put(tree, treeKind, null, 0, 0, cx, cy);
 }
 
