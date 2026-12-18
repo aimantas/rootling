@@ -1,0 +1,12 @@
+{
+  "name": "rootling",
+  "version": "0.1.0",
+  "description": "Keyboard-first mind maps in the browser. No account, no build step.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node serve.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}

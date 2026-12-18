@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Rootling</title>
+  <meta name="description" content="Keyboard-first mind maps in the browser. Open source, no account.">
+  <link id="favicon" rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="booting">
+  <div id="editor">
+  <aside id="outline" aria-label="Outline" hidden></aside>
+  <main>
+    <div id="canvas" tabindex="0" role="tree" aria-label="Mind map" aria-multiselectable="true">
+      <div class="world">
+        <svg class="layer" aria-hidden="true"><g class="groups"></g><g class="branches"></g><g class="relations"></g></svg>
+        <div class="topics" role="presentation"></div>
+        <svg class="layer over" aria-hidden="true"><g class="preview"></g></svg>
+      </div>
+    </div>
+
+    <header class="bar left">
+      <button id="go-home" type="button" aria-label="Home" data-tip="Home" data-keys="Alt+H"><img class="logo" src="icon.svg" alt="" width="28" height="28"></button>
+      <button id="title" type="button" data-tip="All maps" data-keys="Alt+M"></button>
+      <button data-cmd="new"></button>
+    </header>
+    <div class="bar right" role="toolbar" aria-label="Map">
+      <button data-cmd="undo"></button>
+      <button data-cmd="redo"></button>
+      <span class="rule"></span>
+      <button data-cmd="find"></button>
+      <button data-cmd="outline" aria-pressed="false"></button>
+      <button type="button" popovertarget="style" aria-label="Style" data-tip="Layout, colours and theme" data-icon="style"></button>
+      <button type="button" popovertarget="share" aria-label="Open and download" data-tip="Open and download" data-icon="download"></button>
+      <button data-cmd="advanced" aria-pressed="false"></button>
+      <button data-cmd="help"></button>
+    </div>
+
+    <div id="strip" class="bar" role="toolbar" aria-label="Topic">
+      <button data-cmd="child"></button>
+      <button data-cmd="sibling"></button>
+      <button data-cmd="edit"></button>
+      <button data-cmd="image"></button>
+      <span class="rule"></span>
+      <button id="color-button" type="button" popovertarget="colors" aria-label="Colour" data-tip="Colour"><i></i></button>
+      <button data-cmd="task"></button>
+      <button data-cmd="priority"></button>
+      <button data-cmd="details"></button>
+      <button data-cmd="connect"></button>
+      <button data-cmd="fold"></button>
+      <span class="rule"></span>
+      <button data-cmd="delete"></button>
+    </div>
+
+    <div id="zoomer" class="bar" role="toolbar" aria-label="Zoom">
+      <button data-cmd="zoomOut"></button>
+      <output id="zoom">100%</output>
+      <button data-cmd="zoomIn"></button>
+      <button data-cmd="fit"></button>
+    </div>
+  </main>
+  <aside id="inspector" aria-label="Advanced" hidden></aside>
+  </div>
+
+  <section id="home" aria-label="Maps" hidden>
+    <nav id="projects" aria-label="Projects"></nav>
+    <div id="start"></div>
+    <div id="shelf" hidden>
+      <header>
+        <div id="shelf-title"></div>
+        <input id="shelf-search" type="search" placeholder="Search maps" aria-label="Search maps">
+        <button data-cmd="open" data-text></button>
+        <button data-cmd="backup" data-text></button>
+        <button class="home-close" type="button" aria-label="Back to map" data-tip="Back to map" data-icon="close"></button>
+      </header>
+      <div id="cards"></div>
+      <p id="shelf-empty" hidden>No maps found</p>
+    </div>
+  </section>
+
+  <div id="card-menu" class="menu list" popover></div>
+  <div id="style" class="menu" popover></div>
+  <div id="look" class="menu" popover></div>
+  <div id="share" class="menu list" popover>
+    <h3>Open</h3>
+    <button data-cmd="open" data-text="File from this device"></button>
+    <h3>Download this map</h3>
+    <button data-cmd="save" data-text="JSON"></button>
+    <button data-cmd="exportMd" data-text="Markdown"></button>
+    <button data-cmd="exportOpml" data-text="OPML outline"></button>
+    <button data-cmd="exportPng" data-text="PNG picture"></button>
+    <button data-cmd="exportSvg" data-text="SVG picture"></button>
+    <h3>More</h3>
+    <button data-cmd="saveTemplate" data-text="Save as template"></button>
+    <button data-cmd="backup" data-text="Download all maps"></button>
+  </div>
+  <div id="colors" class="menu" popover><h3>Topic colour</h3><div id="swatches"></div></div>
+  <div id="details" class="menu" popover>
+    <textarea id="detail-note" rows="5" placeholder="Note" aria-label="Note"></textarea>
+    <input id="detail-link" type="text" inputmode="url" placeholder="Link" aria-label="Link" autocomplete="off" spellcheck="false">
+  </div>
+
+  <dialog id="finder" aria-label="Find">
+    <input id="finder-input" role="combobox" aria-expanded="true" aria-controls="finder-list" placeholder="Find a topic or command" autocomplete="off" spellcheck="false">
+    <ul id="finder-list" role="listbox" aria-label="Results"></ul>
+  </dialog>
+  <dialog id="templates" aria-labelledby="templates-title">
+    <form method="dialog"><h2 id="templates-title">Choose a template</h2><button>Close</button></form>
+    <div id="template-list"></div>
+  </dialog>
+  <dialog id="help" aria-labelledby="help-title">
+    <form method="dialog"><h2 id="help-title">Shortcuts</h2><button>Close</button></form>
+    <div id="help-list"></div>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+  <input id="image-file" type="file" accept="image/*" multiple hidden>
+  <input id="file" type="file" accept=".json,.rootling,.xmind,.opml,.xml,.md,.markdown,.txt" multiple hidden>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

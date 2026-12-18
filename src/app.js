@@ -1,0 +1,1073 @@
+import * as model from './model.js';
+import { View } from './view.js';
+import { attachPointer } from './pointer.js';
+import { findDrop, outward, step } from './spatial.js';
+import { byId, byKey, commands, GROUPS } from './commands.js';
+import { comboOf } from './keys.js';
+import { caps, setupTips } from './tips.js';
+import { icon } from './icons.js';
+import { ACCENTS, baseColors, clear, logo, onColor, swatches } from './palettes.js';
+import { parseOutline, toMarkdown, toOpml, toOutline } from './io.js';
+import { backupFile, mapFile, openFile } from './files.js';
+import { addImage, fromDataUrl, sniff } from './images.js';
+import { choices, h, swatch, tint, well } from './dom.js';
+import { createLibrary } from './library.js';
+import { createInspector } from './inspector.js';
+import { toPng, toSvg } from './picture.js';
+import { sampleDoc } from './sample.js';
+import * as storage from './storage.js';
+
+const $ = (sel) => document.querySelector(sel);
+const CLIP = 'application/x-rootling';
+const canvas = $('#canvas');
+
+const store = new model.Store(sampleDoc());
+const view = new View(canvas, store);
+
+const app = {
+  store, view, picking: null, recall: new Map(), focus: null, filter: null, opened: false, flush,
+
+  run(id) {
+    const c = byId.get(id);
+    if (!c?.run || !this.allows(c)) return;
+    if (id !== 'edit') this.commitEdit();
+    c.run(this);
+  },
+
+  allows({ needs, id }) {
+    const picked = store.selection.length > 0;
+    const branch = store.selection.some((s) => s !== store.doc.root.id);
+    if (id === 'undo') return store.canUndo;
+    if (id === 'redo') return store.canRedo;
+    if (id === 'sibling') return picked;
+    return !needs || (needs === 'any' ? branch || Boolean(store.link) : needs === 'topic' ? picked : branch);
+  },
+
+  select(ids, { link = null, reveal = true } = {}) {
+    store.select(ids, { link });
+    if (reveal && store.current) view.reveal(store.current);
+  },
+
+  // Adding and naming ---------------------------------------------------------
+
+  /** Add a topic and name it, as a single undo step. */
+  addNamed(add) {
+    const merge = `new:${model.uid()}`;
+    const id = store.change(add, { merge });
+    if (!id) return;
+    this.select(id, { reveal: false });
+    this.beginEdit(id, { merge });
+  },
+
+  addChild() { this.addNamed((doc) => model.addChild(doc, store.current)); },
+
+  addSibling(where) {
+    const { current } = store;
+    if (!store.index.get(current)?.parent) {
+      if (current === store.doc.root.id) this.addChild();
+      else this.addFloating();
+      return;
+    }
+    this.addNamed((doc) => model.addSibling(doc, current, model.createNode(), where));
+  },
+
+  addFloating(x, y) {
+    if (x === undefined) {
+      const box = view.layout.boxes.get(store.current);
+      const r = canvas.getBoundingClientRect();
+      const mid = view.toWorld(r.left + r.width / 2, r.top + r.height * 0.75);
+      [x, y] = box && store.current !== store.doc.root.id ? [box.x + box.w / 2, box.y + box.h + 70] : [mid.x, mid.y];
+    }
+    this.addNamed((doc) => model.addFloating(doc, x, y));
+  },
+
+  wrap() {
+    const ids = [...store.selection];
+    this.addNamed((doc) => model.insertParent(doc, ids));
+  },
+
+  beginEdit(id, { merge = null, clear = false, all = false } = {}) {
+    if (!id || view.editing === id) return;
+    this.commitEdit();
+    if (store.current !== id || store.selection.length > 1) store.select(id);
+    const el = view.els.get(id);
+    if (!el) return;
+    const text = el.querySelector('.text');
+    view.editing = id;
+    this.draft = { id, merge, text, before: store.node(id).text };
+    el.classList.add('editing');
+    text.contentEditable = 'plaintext-only';
+    if (text.contentEditable !== 'plaintext-only') text.contentEditable = 'true';
+    text.setAttribute('role', 'textbox');
+    text.setAttribute('aria-label', 'Topic text');
+    if (clear) text.textContent = '';
+    text.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    if (!all) range.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    view.render();
+    view.reveal(id);
+  },
+
+  closeEdit() {
+    const { draft } = this;
+    this.draft = null;
+    view.editing = null;
+    const el = draft.text.closest('.topic');
+    el?.classList.remove('editing');
+    draft.text.removeAttribute('contenteditable');
+    draft.text.removeAttribute('role');
+    draft.text.removeAttribute('aria-label');
+    if (el) el.look = null;
+    canvas.focus({ preventScroll: true });
+    return draft;
+  },
+
+  commitEdit() {
+    if (!this.draft) return;
+    const value = this.draft.text.innerText.replace(/ /g, ' ').replace(/\r/g, '').trim();
+    const { id, merge, before } = this.closeEdit();
+    if (!value && merge && !store.node(id)?.image) {
+      store.rollback();
+      return;
+    }
+    store.change((doc) => {
+      const node = model.indexDoc(doc).get(id)?.node;
+      if (!node) return;
+      node.text = value || (node.image ? '' : before);
+      if (node === doc.root && doc.title === before) doc.title = node.text;
+    }, { merge });
+  },
+
+  cancelEdit() {
+    if (!this.draft) return;
+    const { merge } = this.closeEdit();
+    if (merge) store.rollback();
+    else view.render();
+  },
+
+  // Changing ------------------------------------------------------------------
+
+  remove(options) {
+    if (store.link) {
+      const { link } = store;
+      store.change((doc) => { doc.links = doc.links.filter((l) => l.id !== link); });
+      return;
+    }
+    const ids = [...store.selection];
+    const next = store.change((doc) => model.remove(doc, ids, options));
+    if (next) this.select(next);
+  },
+
+  duplicate() {
+    const ids = [...store.selection];
+    this.select(store.change((doc) => model.duplicate(doc, ids)));
+  },
+
+  drop(ids, target, copy) {
+    const moved = store.change((doc) => model.move(doc, ids, target, { copy }));
+    if (moved.length) this.select(moved);
+  },
+
+  carry(dir) {
+    const box = view.layout.boxes.get(store.current);
+    if (!box) return;
+    const ids = [...store.selection];
+    if (box.kind === 'float') {
+      const [dx, dy] = { left: [-20, 0], right: [20, 0], up: [0, -20], down: [0, 20] }[dir];
+      store.change((doc) => { for (const f of doc.floating) if (ids.includes(f.id)) { f.x += dx; f.y += dy; } }, { merge: `nudge:${ids}` });
+    } else {
+      const out = outward(box);
+      const back = { left: 'right', right: 'left', down: 'up' }[out];
+      store.change((doc) => {
+        if (dir === out) model.indent(doc, ids);
+        else if (dir === back) model.outdent(doc, ids);
+        else model.shift(doc, ids, dir === 'up' || dir === 'left' ? -1 : 1);
+      });
+    }
+    view.reveal(store.current);
+  },
+
+  edit(ids, mutate, options) {
+    store.change((doc) => {
+      const index = model.indexDoc(doc);
+      for (const id of ids) mutate(index.get(id).node);
+    }, options);
+  },
+
+  cycleTask(ids) {
+    const now = store.node(ids[0]).task;
+    const next = now === 'todo' ? 'done' : now === 'done' ? undefined : 'todo';
+    this.edit(ids, (n) => { if (next) n.task = next; else delete n.task; });
+  },
+
+  setPriority(p) {
+    const same = store.selection.every((id) => store.node(id).priority === p);
+    this.edit(store.selection, (n) => { if (p && !same) n.priority = p; else delete n.priority; });
+  },
+
+  cyclePriority() { this.setPriority([1, 2, 3, null][store.node(store.current).priority ?? 0]); },
+
+  setColor(c, merge = null) { this.edit(store.selection, (n) => { if (c == null) delete n.color; else n.color = c; }, { merge }); },
+
+  /** The palette's colours and a free choice, for the toolbar and the panel. */
+  topicSwatches(node) {
+    const main = store.doc.root.children.includes(node);
+    const own = typeof node.color === 'string';
+    return [
+      // Pressing the colour a topic already has gives it back its branch's colour.
+      ...swatches(store.doc.palette, view.theme, store.doc.colors).map((hex, i) => swatch(`Colour ${i + 1}`, hex, node.color === i,
+        () => { $('#colors').hidePopover(); this.setColor(node.color === i && !main ? null : i); }, `color:${i}`)),
+      well('Any colour', own ? node.color : '#2f5fe0', own, (hex, merge) => this.setColor(hex, merge)),
+    ];
+  },
+
+  setPalette(name) {
+    store.change((doc) => {
+      if (name === 'custom') doc.colors ??= storage.getPref('colors', null) ?? baseColors(doc);
+      doc.palette = name;
+    });
+  },
+
+  tintPalette(i, hex, merge) {
+    store.change((doc) => { doc.colors[i] = hex; }, { merge });
+    storage.setPref('colors', store.doc.colors);
+  },
+
+  get accent() { return storage.getPref('accent', ACCENTS[0][1]); },
+  setAccent(hex) {
+    storage.setPref('accent', hex);
+    applyAccent();
+  },
+
+  nextColor() {
+    const { color } = store.node(store.current);
+    this.setColor(Number.isInteger(color) ? (color + 1) % model.COLOR_COUNT : 0);
+  },
+
+  toggleFold(ids) {
+    const open = ids.filter((id) => store.node(id).children.length);
+    if (!open.length) return;
+    const fold = !store.node(open[0]).folded;
+    this.edit(open, (n) => { if (fold) n.folded = true; else delete n.folded; });
+  },
+
+  foldAll() {
+    const inner = [...store.index.values()].filter((e) => e.depth > 0 && e.node.children.length).map((e) => e.node);
+    const fold = inner.some((n) => !n.folded);
+    this.edit(inner.map((n) => n.id), (n) => { if (fold) n.folded = true; else delete n.folded; });
+    if (!view.layout.boxes.has(store.current)) store.select(store.doc.root.id);
+    view.fit();
+  },
+
+  setLayout(layout) {
+    store.change((doc) => { doc.layout = layout; });
+    view.fit();
+  },
+
+  toggleGroup() {
+    const on = store.node(store.current).group === true;
+    this.edit(store.selection, (n) => { if (on) delete n.group; else n.group = true; });
+  },
+
+  // Images --------------------------------------------------------------------
+
+  /** What a drop at this point on the screen would do. */
+  dropAt(clientX, clientY) {
+    return findDrop(view.layout.boxes, view.toWorld(clientX, clientY), {
+      folded: (id) => Boolean(store.node(id)?.folded), split: store.doc.layout === 'map',
+    });
+  },
+
+  /** Store picture files and put them on the map. Without a place they go to the selected topic. */
+  async placeImages(files, drop) {
+    const images = [];
+    for (const file of files) {
+      try { images.push(await addImage(file)); } catch (error) { toast(error.message); }
+    }
+    if (!images.length) return;
+    const r = canvas.getBoundingClientRect();
+    const to = drop ?? (store.current ? { parent: store.current, onto: true } : view.toWorld(r.left + r.width / 2, r.top + r.height / 2));
+    const ids = store.change((doc) => model.placeImages(doc, images, to)).filter(Boolean);
+    if (ids.length) this.select(ids);
+  },
+
+  dropPicture(from, drop) {
+    const ids = store.change((doc) => model.moveImage(doc, from, drop)).filter(Boolean);
+    if (ids.length) this.select(ids);
+  },
+
+  removeImage(id) {
+    const node = store.node(id);
+    if (!node.text && id !== store.doc.root.id && !node.children.length) {
+      this.select(id);
+      this.remove();
+    } else this.edit([id], (n) => { delete n.image; n.text ||= 'Topic'; });
+  },
+
+  pickImage() { $('#image-file').click(); },
+
+  // Advanced mode ---------------------------------------------------------------
+
+  toggleAdvanced(open = $('#inspector').hidden) {
+    $('#inspector').hidden = !open;
+    $('.bar [data-cmd=advanced]').setAttribute('aria-pressed', open);
+    storage.setPref('advanced', open);
+    drawInspector();
+  },
+
+  /** Work out which topics stay bright while a filter or focus is on. */
+  applyDim() {
+    if (this.focus && !store.index.has(this.focus)) this.focus = null;
+    let keep = null;
+    if (this.focus) {
+      keep = new Set();
+      model.walk(store.node(this.focus), (n) => keep.add(n.id));
+    }
+    if (this.filter) {
+      const { key, value } = this.filter;
+      const hit = new Set([...store.index.values()].filter(({ node }) => (key === 'tag' ? node.tags?.includes(value) : node[key] === value)).map((e) => e.node.id));
+      if (!hit.size) this.filter = null;
+      else keep = keep ? new Set([...hit].filter((id) => keep.has(id))) : hit;
+    }
+    view.paintDim(keep);
+  },
+
+  setFilter(filter) {
+    this.filter = filter;
+    this.applyDim();
+    drawInspector();
+  },
+
+  toggleFocus() {
+    this.focus = this.focus || !store.current ? null : store.current;
+    this.applyDim();
+    if (this.focus) view.fitTo([...view.dimmed]);
+    else view.fit();
+    drawInspector();
+  },
+
+  // Moving around -------------------------------------------------------------
+
+  go(dir, extend = false) {
+    const from = this.picking?.at ?? store.current ?? store.doc.root.id;
+    const to = step(view.layout.boxes, from, dir, this.recall);
+    if (!to) return;
+    const { parent } = view.layout.boxes.get(to);
+    if (parent) this.recall.set(parent, to);
+    if (this.picking) this.aim(to);
+    else this.select(extend ? [...store.selection.filter((id) => id !== to), to] : to);
+  },
+
+  goCentre() {
+    this.select(store.doc.root.id, { reveal: false });
+    view.centreOn(store.doc.root.id);
+  },
+
+  selectAll() { this.select([...view.layout.boxes.keys()], { reveal: false }); },
+
+  /** Unfold whatever hides a topic, then go to it. */
+  jump(id) {
+    const closed = [];
+    for (let p = store.index.get(id)?.parent; p; p = store.index.get(p.id).parent) if (p.folded) closed.push(p.id);
+    if (closed.length) this.edit(closed, (n) => { delete n.folded; });
+    this.select(id);
+    canvas.focus({ preventScroll: true });
+  },
+
+  // Relationship lines --------------------------------------------------------
+
+  connect() {
+    const [from, to] = store.selection;
+    if (store.selection.length === 2) {
+      store.change((doc) => model.connect(doc, from, to));
+      return;
+    }
+    this.picking = { from: store.current, at: store.current };
+    canvas.classList.add('picking');
+    toast('Pick a topic to connect');
+  },
+
+  aim(id) {
+    view.els.get(this.picking.at)?.classList.remove('receiving');
+    this.picking.at = id;
+    if (id !== this.picking.from) view.els.get(id).classList.add('receiving');
+    view.reveal(id);
+  },
+
+  finishConnect(id = this.picking.at) {
+    const { from } = this.picking;
+    this.cancelConnect();
+    const link = store.change((doc) => model.connect(doc, from, id));
+    if (link) this.select([], { link });
+  },
+
+  cancelConnect() {
+    if (!this.picking) return false;
+    view.els.get(this.picking.at)?.classList.remove('receiving');
+    this.picking = null;
+    canvas.classList.remove('picking');
+    toast();
+    return true;
+  },
+
+  editLabel(id) {
+    const link = store.doc.links.find((l) => l.id === id);
+    const text = view.lines.get(id)?.querySelector('text');
+    if (!link || !text) return;
+    const at = view.toScreen(Number(text.getAttribute('x')), Number(text.getAttribute('y')));
+    const input = Object.assign(document.createElement('input'), { className: 'label-input', value: link.label ?? '', ariaLabel: 'Line label' });
+    Object.assign(input.style, { left: `${at.x}px`, top: `${at.y - 4}px` });
+    let open = true;
+    const close = (keep) => {
+      if (!open) return;
+      open = false;
+      const label = input.value.trim();
+      input.remove();
+      if (keep) store.change((doc) => { const l = doc.links.find((x) => x.id === id); if (label) l.label = label; else delete l?.label; });
+      canvas.focus({ preventScroll: true });
+    };
+    input.addEventListener('blur', () => close(true));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(e.key === 'Enter'); }
+    });
+    document.body.append(input);
+    input.select();
+    input.focus();
+  },
+
+  // Panels --------------------------------------------------------------------
+
+  openDetails() {
+    const id = store.current;
+    const node = store.node(id);
+    const panel = $('#details');
+    $('#detail-note').value = node.note ?? '';
+    $('#detail-link').value = node.href ?? '';
+    const box = view.layout.boxes.get(id);
+    const at = view.toScreen(box.x, box.y + box.h);
+    panel.dataset.id = id;
+    panel.showPopover();
+    panel.style.left = `${Math.max(12, Math.min(innerWidth - panel.offsetWidth - 12, at.x))}px`;
+    panel.style.top = `${Math.max(12, Math.min(innerHeight - panel.offsetHeight - 12, at.y + 10))}px`;
+    $('#detail-note').focus();
+  },
+
+  saveDetails() {
+    const id = $('#details').dataset.id;
+    if (!store.node(id)) return;
+    const note = $('#detail-note').value.trim();
+    const typed = $('#detail-link').value.trim();
+    const href = model.safeHref(typed);
+    if (typed && !href) toast('That link was not saved. Use a web or mail address.');
+    this.edit([id], (n) => {
+      if (note) n.note = note; else delete n.note;
+      if (href) n.href = href; else if (!typed) delete n.href;
+    });
+  },
+
+  toggleOutline(open = $('#outline').hidden) {
+    $('#outline').hidden = !open;
+    $('[data-cmd=outline]').setAttribute('aria-pressed', open);
+    storage.setPref('outline', open);
+    drawOutline();
+  },
+
+  setTheme(theme) {
+    storage.setPref('theme', theme);
+    applyTheme(theme);
+  },
+
+  openHelp() { $('#help').showModal(); },
+
+  openFinder() {
+    $('#finder').showModal();
+    $('#finder-input').value = '';
+    drawFinder();
+    storage.listMaps().then((maps) => { shelf = maps.filter((m) => !m.template); if ($('#finder-input').value) drawFinder(); });
+  },
+
+  // Maps and files ------------------------------------------------------------
+
+  async show(doc) {
+    this.commitEdit();
+    await flush();
+    Object.assign(this, { focus: null, filter: null });
+    this.recall.clear();
+    store.load(doc);
+    view.dimmed = null;
+    view.pos.clear();
+    view.render({ animate: false });
+    view.fit(false);
+    this.opened = true;
+    library.close();
+    drawAll();
+    address(doc.id);
+    canvas.focus({ preventScroll: true });
+  },
+
+  backToMap() {
+    library.close();
+    address(store.doc.id);
+  },
+
+  goHome() {
+    this.commitEdit();
+    address('');
+    return library.open('start');
+  },
+
+  showMaps() {
+    this.commitEdit();
+    address('');
+    return library.open();
+  },
+
+  async openMap(id) {
+    if (this.opened && id === store.doc.id) { this.backToMap(); return; }
+    const doc = await storage.loadMap(id);
+    if (doc) await this.show(doc);
+    else {
+      toast('That map is not in this browser.');
+      if (!this.opened) await this.goHome();
+    }
+  },
+
+  /** Save a new map into a project, open it and get ready to name it. */
+  async createMap(doc, project = null, { named = false } = {}) {
+    await storage.saveMap(doc, { project }).catch(() => toast('This map could not be saved. Download it to keep it.'));
+    await this.show(doc);
+    if (!named) this.beginEdit(doc.root.id, { all: true });
+  },
+
+  async renameMap(id, title) {
+    if (id === store.doc.id) {
+      store.change((doc) => { doc.title = title; });
+      await flush();
+    } else await storage.renameMap(id, title);
+  },
+
+  async deleteMap(id) {
+    await flush();
+    const { title } = await storage.getMeta(id);
+    const undo = await storage.deleteMap(id);
+    if (id === store.doc.id) {
+      // Nothing is open any more, so the library stays until another map is chosen.
+      this.opened = false;
+      store.load(model.createDoc());
+    }
+    this.library.refresh();
+    for (const b of document.querySelectorAll('.home-close')) b.hidden = !this.opened;
+    toast(`Deleted ${title}`, 'Undo', async () => { await undo(); this.library.refresh(); });
+  },
+
+  async saveTemplate() {
+    await storage.saveMap({ ...store.doc, id: model.uid() }, { template: true, project: null });
+    toast(`${store.doc.title} is in your templates`);
+  },
+
+  pickFile() { $('#file').click(); },
+
+  /** Open map files. Pictures among them are placed on the current map instead. */
+  async openFiles(files, drop) {
+    const kinds = await Promise.all(files.map((f) => (/\.(xmind|opml|xml|json|rootling|md|markdown|txt)$/i.test(f.name) ? null : sniff(f))));
+    const pictures = files.filter((f, i) => kinds[i]);
+    if (pictures.length && !this.library.visible) await this.placeImages(pictures, drop);
+    const project = this.library.visible ? this.library.project : (await storage.getMeta(store.doc.id))?.project ?? null;
+    for (const file of files.filter((f, i) => !kinds[i])) {
+      try {
+        const { docs, restored } = await openFile(file);
+        for (const doc of docs) {
+          if (await storage.getMeta(doc.id)) doc.id = model.uid();
+          await storage.saveMap(doc, { project });
+          await this.show(doc);
+        }
+        if (restored) {
+          applyTheme(storage.getPref('theme', null));
+          toast(`Restored ${restored} ${restored === 1 ? 'map' : 'maps'}`);
+        }
+        if (docs.length > 1) toast(`Opened ${docs.length} maps`);
+        if (!docs.length) this.library.refresh();
+      } catch (error) {
+        toast(error instanceof SyntaxError ? `${file.name} could not be read.` : error.message);
+      }
+    }
+  },
+
+  /** Put a file in the person's downloads: one map, one project, or everything. */
+  async download(kind, { id = store.doc.id, project = null } = {}) {
+    this.commitEdit();
+    await flush();
+    try {
+      const open = this.opened && id === store.doc.id;
+      const doc = open || project || kind === 'all' ? store.doc : await storage.loadMap(id);
+      const drawn = async (draw) => {
+        if (open) return draw(view);
+        const copy = offscreen(doc);
+        try { return await draw(copy); } finally { copy.canvas.remove(); }
+      };
+      const [body, type, ext] = await {
+        json: async () => [await mapFile(doc), 'application/json', 'json'],
+        project: async () => [await backupFile(project.id), 'application/json', 'json'],
+        all: async () => [await backupFile(), 'application/json', 'json'],
+        md: () => [toMarkdown(doc), 'text/markdown', 'md'],
+        opml: () => [toOpml(doc), 'text/x-opml', 'opml'],
+        svg: async () => [(await drawn(toSvg)).svg, 'image/svg+xml', 'svg'],
+        png: async () => [await drawn(toPng), 'image/png', 'png'],
+      }[kind]();
+      const title = kind === 'all' ? `Rootling maps ${new Date().toLocaleDateString('sv')}` : project?.name ?? doc.title;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([body], { type }));
+      a.download = `${title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 80) || 'map'}.${ext}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (error) {
+      toast(error.message);
+    }
+  },
+};
+
+/** Draw a map that is not open, out of sight, so it can be turned into a picture. */
+function offscreen(doc) {
+  const host = canvas.cloneNode(true);
+  for (const part of ['.groups', '.branches', '.relations', '.preview', '.topics']) host.querySelector(part).replaceChildren();
+  Object.assign(host.style, { inset: 'auto', left: '-20000px', top: '0', width: '1200px', height: '800px', visibility: 'hidden' });
+  host.inert = true;
+  canvas.after(host);
+  const copy = new View(host, new model.Store(doc));
+  copy.theme = view.theme;
+  copy.render({ animate: false });
+  return copy;
+}
+
+// Saving ------------------------------------------------------------------------
+
+let timer = 0;
+let saving = Promise.resolve();
+const channel = new BroadcastChannel('rootling');
+
+function save() {
+  clearTimeout(timer);
+  timer = setTimeout(flush, 300);
+}
+
+/** Write pending changes now. Resolves once everything is stored. */
+function flush() {
+  if (!timer) return saving;
+  clearTimeout(timer);
+  timer = 0;
+  const { doc } = store;
+  saving = storage.saveMap(doc).then(() => {
+    if (!timer) storage.clearDraft();
+    channel.postMessage(doc.id);
+  }, () => toast('This map could not be saved. Download it to keep your changes.'));
+  return saving;
+}
+
+// A closing tab may not finish a database write, so leave a copy that the next visit picks up.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  if (timer) storage.leaveDraft(store.doc);
+  flush();
+});
+addEventListener('pagehide', () => {
+  app.commitEdit();
+  if (timer) storage.leaveDraft(store.doc);
+  flush();
+});
+
+channel.onmessage = async ({ data }) => {
+  // The same map was changed in another tab.
+  if (data !== store.doc.id || view.editing || timer) return;
+  const doc = await storage.loadMap(data);
+  if (!doc || doc.id !== store.doc.id) return;
+  const keep = store.selection;
+  store.load(doc);
+  store.select(keep);
+  view.render();
+  drawAll();
+};
+
+// Interface ---------------------------------------------------------------------
+
+let toastTimer = 0;
+function toast(message = '', action, run) {
+  const el = $('#toast');
+  clearTimeout(toastTimer);
+  el.replaceChildren(...(message ? [message] : []));
+  if (action) {
+    const b = Object.assign(document.createElement('button'), { textContent: action });
+    b.addEventListener('click', () => { toast(); run(); });
+    el.append(b);
+  }
+  el.classList.toggle('open', Boolean(message));
+  if (message && !app.picking) toastTimer = setTimeout(() => toast(), action ? 8000 : 3500);
+}
+
+function applyAccent() {
+  const { accent } = app;
+  const vars = { hero: accent, 'on-hero': onColor(accent), accent: clear(accent, view.theme, 3) };
+  for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty(`--${name}`, value);
+  for (const img of document.querySelectorAll('img.logo')) img.src = logo(accent);
+  $('#favicon').href = logo(accent);
+  if (tint.busy) return;
+  drawStyle();
+  if (library.visible) library.refresh();
+}
+// Another tab changed how the app looks.
+addEventListener('storage', (e) => { if (['rootling:accent', 'rootling:theme'].includes(e.key)) applyTheme(storage.getPref('theme', null)); });
+
+const system = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(choice) {
+  view.theme = choice === 'light' || choice === 'dark' ? choice : system.matches ? 'dark' : 'light';
+  document.documentElement.dataset.theme = view.theme;
+  applyAccent();
+  view.render({ animate: false });
+  drawAll();
+  if (library.visible) library.refresh();
+}
+system.addEventListener('change', () => applyTheme(storage.getPref('theme', null)));
+
+for (const b of document.querySelectorAll('[data-cmd]')) {
+  const c = byId.get(b.dataset.cmd);
+  b.type = 'button';
+  if (c.icon && !b.hasAttribute('data-text')) {
+    b.innerHTML = icon(c.icon);
+    b.setAttribute('aria-label', c.label);
+  } else b.textContent = c.label;
+  if (!b.hasAttribute('data-text')) {
+    b.dataset.tip = c.label;
+    if (c.keys) b.dataset.keys = c.keys[0];
+  } else if (b.closest('.menu')) {
+    b.replaceChildren(h('span', {}, b.dataset.text || c.label), ...(c.keys ? [caps(c.keys[0])] : []));
+  }
+  // Keep the canvas focused so the keyboard carries on after a click.
+  b.addEventListener('mousedown', (e) => e.preventDefault());
+  b.addEventListener('click', () => {
+    b.closest('[popover]')?.hidePopover();
+    app.run(c.id);
+  });
+}
+for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = icon(el.dataset.icon);
+
+function drawStrip() {
+  const { selection, link, doc } = store;
+  $('#strip').classList.toggle('open', selection.length > 0 || Boolean(link));
+  for (const b of document.querySelectorAll('[data-cmd]')) b.disabled = !app.allows(byId.get(b.dataset.cmd));
+  if (!tint.busy) $('#swatches').replaceChildren(...(selection.length ? app.topicSwatches(store.node(store.current)) : []));
+  $('#color-button').style.setProperty('--branch', view.colors?.get(store.current) ?? 'currentColor');
+  $('#color-button').disabled = !selection.length;
+  $('#title').textContent = doc.title;
+  if (!library.visible) document.title = `${doc.title} · Rootling`;
+}
+
+function drawStyle() {
+  if (tint.busy) return;
+  const { doc } = store;
+  const named = { named: true };
+  const label = (text) => h('h3', {}, text);
+  const bars = (colors) => `<em>${colors.slice(0, 4).map((c) => `<i style="background:${c}"></i>`).join('')}</em>`;
+  const own = doc.colors ?? storage.getPref('colors', null) ?? baseColors(doc);
+  // The app's own look is offered in the map's Style menu and on the start screen.
+  const look = () => [
+    label('App colour'),
+    h('div', { className: 'swatches' }, ACCENTS.map(([name, hex]) => swatch(name, hex, hex === app.accent, () => app.setAccent(hex))),
+      well('Any app colour', app.accent, !ACCENTS.some(([, hex]) => hex === app.accent), (hex) => app.setAccent(hex))),
+    label('Theme'),
+    choices('Theme', [['light', 'Light', icon('sun')], ['dark', 'Dark', icon('moon')], [null, 'System', icon('screen')]], storage.getPref('theme', null), (v) => app.setTheme(v), named),
+  ];
+  $('#style').replaceChildren(
+    label('Layout'),
+    choices('Layout', [['map', 'Both sides', icon('map')], ['right', 'To the right', icon('right')], ['down', 'Top down', icon('down')]], doc.layout, (v) => app.setLayout(v), named),
+    label('Branch colours'),
+    choices('Colours', model.PALETTES.map((p) => [p, p[0].toUpperCase() + p.slice(1), bars(swatches(p, view.theme, own))]), doc.palette, (v) => app.setPalette(v), named),
+    ...(doc.palette === 'custom' ? [h('div', { className: 'swatches mine' }, doc.colors.map((hex, i) => well(`Change colour ${i + 1}`, hex, true, (v, merge) => app.tintPalette(i, v, merge))))] : []),
+    ...look(),
+  );
+  $('#look').replaceChildren(...look());
+}
+tint.done = () => {
+  drawAll();
+  if (library.visible) library.refresh();
+};
+
+const library = createLibrary({ app, view, toast });
+app.library = library;
+const drawInspector = createInspector({ app, store, view, host: $('#inspector') });
+
+function drawAll() {
+  drawStrip();
+  drawStyle();
+  drawOutline();
+  drawInspector();
+}
+
+function drawOutline() {
+  const host = $('#outline');
+  if (host.hidden) return;
+  const picked = new Set(store.selection);
+  const rows = [];
+  model.walkDoc(store.doc, (node, parent, depth) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: node.text || '…' });
+    b.style.setProperty('--depth', depth);
+    b.style.setProperty('--branch', view.colors.get(node.id));
+    b.classList.toggle('top', !parent);
+    if (picked.has(node.id)) b.setAttribute('aria-current', 'true');
+    b.addEventListener('click', () => app.jump(node.id));
+    rows.push(b);
+  });
+  host.replaceChildren(...rows);
+  host.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+}
+
+for (const group of GROUPS) {
+  const section = document.createElement('section');
+  section.append(Object.assign(document.createElement('h3'), { textContent: group }));
+  for (const c of commands.filter((x) => x.group === group && x.keys)) {
+    const row = document.createElement('div');
+    row.append(c.label, caps(c.keys[0]));
+    section.append(row);
+  }
+  $('#help-list').append(section);
+}
+
+let found = [];
+let active = 0;
+let shelf = [];
+function drawFinder() {
+  const q = $('#finder-input').value.trim().toLowerCase();
+  const topics = q ? [...store.index.values()].filter((e) => `${e.node.text} ${e.node.note ?? ''} ${(e.node.tags ?? []).join(' ')}`.toLowerCase().includes(q)).slice(0, 30)
+    .map((e) => ({ label: e.node.text || 'Image', hint: e.parent?.text ?? '', color: view.colors.get(e.node.id), run: () => app.jump(e.node.id) })) : [];
+  const actions = commands.filter((c) => c.run && !c.hidden && c.id !== 'find' && app.allows(c) && c.label.toLowerCase().includes(q))
+    .map((c) => ({ label: c.label, keys: c.keys?.[0], run: () => app.run(c.id) }));
+  const maps = q ? shelf.filter((m) => m.id !== store.doc.id && m.title.toLowerCase().includes(q)).slice(0, 8)
+    .map((m) => ({ label: m.title, hint: 'Map', run: () => app.openMap(m.id) })) : [];
+  found = [...topics, ...maps, ...actions];
+  active = 0;
+  $('#finder-list').replaceChildren(...found.map((f, i) => {
+    const li = Object.assign(document.createElement('li'), { id: `found-${i}`, role: 'option' });
+    const label = Object.assign(document.createElement('span'), { className: 'label', textContent: f.label });
+    if (f.color) { li.classList.add('topic-hit'); li.style.setProperty('--branch', f.color); }
+    li.append(label);
+    if (f.hint) li.append(Object.assign(document.createElement('span'), { className: 'hint', textContent: f.hint }));
+    if (f.keys) li.append(caps(f.keys));
+    li.addEventListener('pointermove', () => point(i, false));
+    li.addEventListener('click', () => choose(i));
+    return li;
+  }));
+  point(0);
+}
+function point(i, scroll = true) {
+  active = Math.max(0, Math.min(found.length - 1, i));
+  [...$('#finder-list').children].forEach((li, n) => li.setAttribute('aria-selected', n === active));
+  $('#finder-input').setAttribute('aria-activedescendant', `found-${active}`);
+  if (scroll) $('#finder-list').children[active]?.scrollIntoView({ block: 'nearest' });
+}
+function choose(i) {
+  const hit = found[i];
+  $('#finder').close();
+  canvas.focus({ preventScroll: true });
+  hit?.run();
+}
+$('#finder-input').addEventListener('input', drawFinder);
+$('#finder-input').addEventListener('keydown', (e) => {
+  const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (move) { e.preventDefault(); point(active + move); }
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); choose(active); }
+});
+for (const d of document.querySelectorAll('dialog')) {
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  d.addEventListener('close', () => { if (!view.editing) canvas.focus({ preventScroll: true }); });
+}
+
+$('#title').addEventListener('click', () => app.showMaps());
+$('#go-home').addEventListener('click', () => app.goHome());
+$('#details').addEventListener('toggle', (e) => {
+  if (e.newState === 'closed') { app.saveDetails(); canvas.focus({ preventScroll: true }); }
+});
+$('#details').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.target.id === 'detail-link' || e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#details').hidePopover(); }
+});
+$('#file').addEventListener('change', (e) => { app.openFiles([...e.target.files]); e.target.value = ''; });
+$('#image-file').addEventListener('change', (e) => { app.placeImages([...e.target.files]); e.target.value = ''; });
+
+// Keyboard ----------------------------------------------------------------------
+
+const pointer = attachPointer({ canvas, view, store, app });
+
+document.addEventListener('keydown', (e) => {
+  if (app.draft) {
+    if (e.isComposing || e.keyCode === 229) return;
+    const combo = comboOf(e);
+    if (combo === 'Enter' || combo === 'Mod+Enter') { e.preventDefault(); app.commitEdit(); }
+    else if (combo === 'Escape') { e.preventDefault(); app.cancelEdit(); }
+    else if (combo === 'Tab') {
+      e.preventDefault();
+      app.commitEdit();
+      if (store.current) app.run('child');
+    } else if (combo === 'Mod+S') { e.preventDefault(); app.run('save'); }
+    return;
+  }
+  if (library.visible) {
+    const c = byKey.get(comboOf(e));
+    if (['new', 'open', 'help'].includes(c?.id) && !document.querySelector('dialog[open]')) { e.preventDefault(); c.run(app); }
+    return;
+  }
+  if (e.target.closest?.('input, textarea, select, dialog, [popover]')) return;
+  const combo = comboOf(e);
+  const onCanvas = e.target === canvas || e.target === document.body;
+  if (combo === 'Escape') {
+    if (pointer.cancel() || app.cancelConnect()) e.preventDefault();
+    else if (onCanvas) app.select([]);
+    return;
+  }
+  if (app.picking && combo === 'Enter') { e.preventDefault(); app.finishConnect(); return; }
+  if (store.link && (combo === 'Enter' || combo === 'F2' || combo === 'Space')) { e.preventDefault(); app.editLabel(store.link); return; }
+  const c = byKey.get(combo);
+  // With nothing selected, Tab leaves the canvas like any other control.
+  if (c && (onCanvas || combo.startsWith('Mod')) && (combo !== 'Tab' || store.selection.length)) {
+    e.preventDefault();
+    app.run(c.id);
+    return;
+  }
+  const typed = (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) || e.keyCode === 229;
+  if (onCanvas && typed && store.current && !app.picking) app.beginEdit(store.current, { clear: true });
+});
+
+canvas.addEventListener('input', () => view.render({ animate: false }));
+canvas.addEventListener('focusout', (e) => { if (app.draft && e.target === app.draft.text) app.commitEdit(); });
+canvas.addEventListener('scroll', () => { canvas.scrollTop = 0; canvas.scrollLeft = 0; });
+
+// Clipboard and dropped files ---------------------------------------------------
+
+const free = () => !app.draft && !library.visible && !document.querySelector('dialog[open]') && (document.activeElement === canvas || document.activeElement === document.body);
+
+for (const kind of ['copy', 'cut']) {
+  document.addEventListener(kind, (e) => {
+    if (!free() || !store.selection.length) return;
+    const nodes = model.topmost(store.doc, store.selection).map((id) => store.node(id));
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', nodes.length === 1 && !nodes[0].children.length ? nodes[0].text : toOutline(nodes));
+    e.clipboardData.setData(CLIP, JSON.stringify(nodes));
+    if (kind === 'cut') app.remove();
+  });
+}
+
+function addForest(nodes, parent) {
+  const ids = store.change((doc) => {
+    const home = model.indexDoc(doc).get(parent)?.node;
+    if (home) delete home.folded;
+    return nodes.map((n) => model.insert(doc, n, { parent }));
+  });
+  app.select(ids);
+}
+
+document.addEventListener('paste', (e) => {
+  if (!free()) return;
+  if (e.clipboardData.files.length) { e.preventDefault(); app.openFiles([...e.clipboardData.files]); return; }
+  let nodes = [];
+  try {
+    const clip = JSON.parse(e.clipboardData.getData(CLIP) || '[]');
+    nodes = clip.map((raw) => model.cloneNode(model.normalize({ root: raw }).root));
+    for (const n of nodes) { delete n.side; for (const c of n.children) { delete c.side; delete c.color; } }
+  } catch { /* Not ours, read it as text. */ }
+  if (!nodes.length) nodes = parseOutline(e.clipboardData.getData('text/plain'));
+  if (!nodes.length) return;
+  e.preventDefault();
+  addForest(nodes, store.current ?? store.doc.root.id);
+});
+
+const carriesPicture = (data) => [...data.items].some((i) => i.type.startsWith('image/')) || (!data.items.length && data.types.includes('Files'));
+
+/** Picture files in a drop, including one dragged over from another web page. */
+async function droppedPicture(html, link) {
+  const src = new DOMParser().parseFromString(html, 'text/html').querySelector('img')?.src || link;
+  if (!src) return null;
+  if (src.startsWith('data:')) return fromDataUrl(src);
+  try {
+    const blob = await (await fetch(src, { credentials: 'omit', referrerPolicy: 'no-referrer' })).blob();
+    return await sniff(blob) ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (library.visible || !canvas.contains(e.target)) { view.showDrop(null); return; }
+  // Show the landing spot for anything that will become a topic or a picture.
+  if (carriesPicture(e.dataTransfer)) view.showDrop(app.dropAt(e.clientX, e.clientY));
+});
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) view.showDrop(null); });
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  view.showDrop(null);
+  const { dataTransfer: data } = e;
+  if (data.types.includes('application/x-rootling-map')) return;
+  const [files, text, html, link] = [[...data.files], data.getData('text/plain'), data.getData('text/html'), data.getData('text/uri-list')];
+  if (files.length) { app.openFiles(files, library.visible ? undefined : app.dropAt(e.clientX, e.clientY)); return; }
+  if (library.visible) return;
+  const spot = app.dropAt(e.clientX, e.clientY);
+  if (/<img\s/i.test(html) || /\.(png|jpe?g|gif|webp|avif|svg)(\?|$)/i.test(link)) {
+    const blob = await droppedPicture(html, link);
+    if (blob) app.placeImages([blob], spot);
+    else toast('That site does not share its pictures. Save the image, then drop the file here.');
+    return;
+  }
+  const nodes = parseOutline(text);
+  if (!nodes.length) return;
+  if (spot.onto) addForest(nodes, spot.parent);
+  else app.select(store.change((doc) => nodes.map((n, i) => (spot.parent ? model.insert(doc, n, { ...spot, after: i ? nodes[i - 1].id : spot.after }) : model.addFloating(doc, spot.x, spot.y + i * 60, n)))));
+});
+
+// Start -------------------------------------------------------------------------
+
+view.onCamera = (cam) => { $('#zoom').textContent = `${Math.round(cam.k * 100)}%`; };
+store.subscribe((event) => {
+  if (event.loaded) return;
+  if (event.changed) {
+    view.render();
+    if (app.focus || app.filter) app.applyDim();
+    save();
+    drawStyle();
+  } else view.paintSelection();
+  drawStrip();
+  drawOutline();
+  drawInspector();
+});
+
+setupTips();
+try {
+  await storage.recover();
+  setTimeout(() => storage.sweepImages(model.imageIds).catch(() => {}), 5000);
+} catch {
+  toast('This browser is blocking storage, so maps cannot be saved here. Download them to keep your work.');
+}
+
+applyTheme(storage.getPref('theme', null));
+app.toggleOutline(storage.getPref('outline', false));
+// On a phone the panel would cover the map, so it only opens when asked.
+if (innerWidth > 760 && storage.getPref('advanced', false)) app.toggleAdvanced(true);
+
+/** The open map is in the address, so reload, Back and bookmarks return to it. */
+function address(id) {
+  const url = `${location.pathname}${location.search}${id ? `#${id}` : ''}`;
+  if (url !== `${location.pathname}${location.search}${location.hash}`) history.pushState(null, '', url);
+}
+async function route() {
+  const id = location.hash.slice(1);
+  if (id) await app.openMap(id);
+  else await library.open('start');
+}
+addEventListener('popstate', () => { app.commitEdit(); route(); });
+await route();
+document.body.classList.remove('booting');
+view.fit(false);
+let width = canvas.clientWidth;
+new ResizeObserver(() => {
+  // Keep the middle of the map in the middle when the window or the outline changes.
+  view.panBy((canvas.clientWidth - width) / 2, 0);
+  width = canvas.clientWidth;
+}).observe(canvas);

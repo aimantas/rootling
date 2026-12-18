@@ -1,0 +1,208 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as m from '../src/model.js';
+import { layoutDoc } from '../src/layout.js';
+import { findDrop, step } from '../src/spatial.js';
+import { docFromForest, parseOutline, parseXmind, toMarkdown } from '../src/io.js';
+import { sniff } from '../src/images.js';
+import { baseColors, clear, colorsFor, contrast, onColor, THEMES } from '../src/palettes.js';
+import { TEMPLATES, templateDoc } from '../src/templates.js';
+
+const n = (text, ...children) => ({ id: text, text, children });
+const doc = (...kids) => m.normalize({ root: n('root', ...kids) });
+const names = (list) => list.map((c) => c.text).join(' ');
+const size = () => ({ w: 80, h: 30 });
+
+test('siblings, wrapping and delete keep order and pick a sensible next topic', () => {
+  const d = doc(n('a', n('a1'), n('a2'), n('a3')));
+  const a = d.root.children[0];
+  m.addSibling(d, 'a1', m.createNode('x'));
+  m.addSibling(d, 'a1', m.createNode('y'), 'before');
+  assert.equal(names(a.children), 'y a1 x a2 a3');
+  m.insertParent(d, ['a1', 'a2'], m.createNode('wrap'));
+  assert.equal(names(a.children), 'y wrap x a3');
+  assert.equal(names(a.children[1].children), 'a1 a2');
+  assert.equal(m.remove(d, ['a3']), a.children[2].id);
+  assert.equal(m.remove(d, [a.children[1].id], { keepChildren: true }), 'a1');
+  assert.equal(names(a.children), 'y a1 a2 x');
+  assert.equal(m.remove(d, ['root']), null);
+});
+
+test('moving refuses to put a topic inside itself and ignores covered descendants', () => {
+  const d = doc(n('a', n('a1', n('deep'))), n('b'));
+  assert.deepEqual(m.move(d, ['a'], { parent: 'deep' }), []);
+  m.move(d, ['a1', 'deep'], { parent: 'b' });
+  assert.equal(names(d.root.children[1].children), 'a1');
+  assert.equal(d.root.children[1].children[0].children[0].id, 'deep');
+});
+
+test('main topics gain a side and colour, and lose both when nested', () => {
+  const d = doc(n('a', n('a1')), n('b'));
+  m.move(d, ['a1'], { parent: 'root', side: 'left' });
+  const a1 = d.root.children.find((c) => c.id === 'a1');
+  assert.equal(a1.side, 'left');
+  assert.ok(a1.color != null);
+  m.move(d, ['a1'], { parent: 'b' });
+  assert.equal(a1.side ?? a1.color, undefined);
+});
+
+test('indent, outdent and shift', () => {
+  const d = doc(n('a', n('1'), n('2'), n('3')));
+  const a = d.root.children[0];
+  m.shift(d, ['1', '2'], 1);
+  assert.equal(names(a.children), '3 1 2');
+  assert.equal(m.shift(d, ['3'], -1), false);
+  m.indent(d, ['1']);
+  assert.equal(names(a.children), '3 2');
+  m.outdent(d, ['1']);
+  assert.equal(names(a.children), '3 1 2');
+  m.outdent(d, ['a']);
+  assert.equal(a.side, 'left');
+});
+
+test('undo, redo, merged steps and rollback', () => {
+  const s = new m.Store(doc(n('a')));
+  const id = s.change((d) => m.addChild(d, 'a'), { merge: 'new' });
+  s.change(() => { s.node(id).text = 'typed'; }, { merge: 'new' });
+  s.undo();
+  assert.equal(s.node('a').children.length, 0);
+  s.redo();
+  assert.equal(s.node('a').children[0].text, 'typed');
+  s.change((d) => m.addChild(d, 'a'));
+  s.rollback();
+  assert.equal(s.node('a').children.length, 1);
+  assert.equal(s.canRedo, false);
+});
+
+test('layouts never overlap', () => {
+  const d = doc(n('a', n('a1', n('a11'), n('a12')), n('a2')), n('b', n('b1')), n('c', n('c1'), n('c2')));
+  d.root.children[0].children[0].group = true;
+  for (const [layout, spacing] of m.LAYOUTS.flatMap((l) => m.SPACINGS.map((s) => [l, s]))) {
+    d.layout = layout;
+    d.spacing = spacing;
+    const boxes = [...layoutDoc(d, size).boxes.values()];
+    assert.equal(boxes.length, 11);
+    boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
+      assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${layout}: ${a.id} over ${b.id}`);
+    }));
+  }
+});
+
+test('arrow keys follow the picture', () => {
+  const d = doc(n('a', n('a1'), n('a2')), n('b', n('b1')));
+  d.root.children[0].side = 'right';
+  d.root.children[1].side = 'left';
+  const { boxes } = layoutDoc(d, size);
+  assert.equal(step(boxes, 'root', 'right'), 'a');
+  assert.equal(step(boxes, 'root', 'left'), 'b');
+  assert.equal(step(boxes, 'b', 'left'), 'b1');
+  assert.equal(step(boxes, 'b', 'right'), 'root');
+  assert.equal(step(boxes, 'a1', 'down'), 'a2');
+  assert.equal(step(boxes, 'a', 'right', new Map([['a', 'a2']])), 'a2');
+});
+
+test('drops land between siblings, inside topics, or free on the canvas', () => {
+  const d = doc(n('a', n('a1'), n('a2')), n('b'));
+  d.layout = 'right';
+  const { boxes } = layoutDoc(d, size);
+  const [a1, a2] = [boxes.get('a1'), boxes.get('a2')];
+  const between = findDrop(boxes, { x: a1.x + 20, y: (a1.y + a1.h + a2.y) / 2 });
+  assert.deepEqual([between.parent, between.after, between.before], ['a', 'a1', 'a2']);
+  const onto = findDrop(boxes, { x: a2.x + 20, y: a2.y + 15 });
+  assert.deepEqual([onto.parent, onto.onto], ['a2', true]);
+  assert.equal(findDrop(boxes, { x: a2.x + 900, y: 900 }).parent, undefined);
+  assert.notEqual(findDrop(boxes, { x: a2.x + 20, y: a2.y + 15 }, { excluded: new Set(['a2']) }).parent, 'a2');
+});
+
+test('images land on a topic, between topics or free, and swap when both have one', () => {
+  const pic = (id) => ({ id, w: 100, h: 80 });
+  const d = doc(n('a', n('a1'), n('a2')), n('b'));
+  assert.deepEqual(m.placeImages(d, [pic('p1')], { parent: 'b', onto: true }), ['b']);
+  const [, b] = d.root.children;
+  m.placeImages(d, [pic('p2')], { parent: 'b', onto: true });
+  assert.equal(b.children[0].image.id, 'p2');
+  m.placeImages(d, [pic('p3'), pic('p4')], { parent: 'a', after: 'a1', before: 'a2' });
+  assert.deepEqual(d.root.children[0].children.map((c) => c.image?.id ?? c.id), ['a1', 'p3', 'p4', 'a2']);
+  m.moveImage(d, 'b', { parent: 'a1', onto: true });
+  assert.equal(b.image, undefined);
+  m.placeImages(d, [pic('p5')], { parent: 'a2', onto: true });
+  m.moveImage(d, 'a1', { parent: 'a2', onto: true });
+  assert.deepEqual([0, 3].map((i) => d.root.children[0].children[i].image.id), ['p5', 'p1']);
+  m.moveImage(d, 'a1', { x: 10, y: 20 });
+  assert.equal(d.floating[0].image.id, 'p5');
+  assert.deepEqual([...m.imageIds(m.normalize(structuredClone(d)))].sort(), ['p1', 'p2', 'p3', 'p4', 'p5']);
+});
+
+test('pictures are recognised by their bytes, not their name', async () => {
+  const of = (...bytes) => sniff(new Blob([new Uint8Array(bytes)]));
+  const text = (s) => sniff(new Blob([s]));
+  assert.equal(await of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a), 'image/png');
+  assert.equal(await of(0xff, 0xd8, 0xff, 0xe0), 'image/jpeg');
+  assert.equal(await text('GIF89a'), 'image/gif');
+  assert.equal(await text('RIFF\x10\x00\x00\x00WEBPVP8 '), 'image/webp');
+  assert.equal(await text('\x00\x00\x00\x1cftypavif'), 'image/avif');
+  assert.equal(await text('\x00\x00\x00\x1cftypheic'), 'image/heic');
+  assert.equal(await text('<?xml version="1.0"?>\n<svg xmlns="x">'), 'image/svg+xml');
+  assert.equal(await text('BM is how this note starts'), null);
+  assert.equal(await text('Just a list\n- one'), null);
+});
+
+test('every template builds a map', () => {
+  for (const t of TEMPLATES) {
+    const d = templateDoc(t.id);
+    assert.ok(t.id === 'blank' || d.root.children.length >= 2, t.id);
+    assert.ok(layoutDoc(d, size).boxes.size >= 1);
+  }
+});
+
+test('markdown survives a round trip', () => {
+  const source = '# Trip\n\n- Pack\n  - [x] Boots (due 2027-01-02) #gear #winter\n    > size 43\n  - [Map](https://example.com/)\n- Go<br>early\n';
+  const d = docFromForest(parseOutline(source), 'x');
+  assert.equal(toMarkdown(d), source);
+  assert.equal(names(parseOutline('One\n\tTwo\n\tThree\nFour')), 'One Four');
+  assert.equal(parseOutline('# T\n## A\n- a1\n## B')[0].children.length, 2);
+});
+
+test('imports drop unsafe links and broken references', () => {
+  const d = m.normalize({ root: { text: 'r', href: 'javascript:alert(1)' }, links: [{ from: 'a', to: 'b' }] });
+  assert.equal(d.root.href, undefined);
+  assert.notEqual(d.root.id, 'undefined');
+  assert.equal(d.links.length, 0);
+  assert.throws(() => m.normalize({}));
+});
+
+test('reads a workbook zip', async () => {
+  const content = new TextEncoder().encode(JSON.stringify([{ title: 'S', rootTopic: { id: 'r', title: 'Root', children: { attached: [{ id: 'k', title: 'Kid' }] } } }]));
+  const name = new TextEncoder().encode('content.json');
+  const packed = new Uint8Array(await new Response(new Blob([content]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  const head = (sig, len) => { const v = new DataView(new ArrayBuffer(len)); v.setUint32(0, sig, true); return v; };
+  const local = head(0x04034b50, 30);
+  local.setUint16(26, name.length, true);
+  const central = head(0x02014b50, 46);
+  central.setUint16(10, 8, true); central.setUint32(20, packed.length, true); central.setUint32(24, content.length, true); central.setUint16(28, name.length, true);
+  const end = head(0x06054b50, 22);
+  end.setUint16(10, 1, true); end.setUint32(16, 30 + name.length + packed.length, true);
+  const [d] = await parseXmind(await new Blob([local, name, packed, central, name, end]).arrayBuffer());
+  assert.equal(d.root.children[0].text, 'Kid');
+});
+
+test('custom colours are kept, checked and readable', () => {
+  const d = doc(n('a'), n('b'), n('c'));
+  const [a, b, c] = d.root.children;
+  Object.assign(d, { palette: 'custom', colors: baseColors({ palette: 'bright' }) });
+  d.colors[0] = '#FFD400';
+  a.color = 0;
+  b.color = '#123456';
+  c.color = 'url(x)';
+  const back = m.normalize(JSON.parse(JSON.stringify(d)));
+  assert.equal(back.palette, 'custom');
+  assert.equal(back.colors[0], '#ffd400');
+  assert.equal(back.root.children[1].color, '#123456');
+  assert.ok(Number.isInteger(back.root.children[2].color), 'an unsafe colour is replaced');
+  assert.equal(colorsFor(back, 'light').get('a'), '#ffd400');
+  assert.equal(m.normalize({ ...d, colors: ['red'] }).palette, 'bright');
+  for (const theme of ['light', 'dark']) for (const hex of ['#000000', '#ffffff', '#1b2a5e', '#ffd400']) {
+    assert.ok(contrast(clear(hex, theme), THEMES[theme].canvas) >= 1.3);
+    assert.ok(contrast(hex, onColor(hex)) >= 4.5);
+  }
+});
