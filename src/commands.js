@@ -4,9 +4,9 @@
 export const GROUPS = ['Topics', 'Move', 'Mark', 'View', 'Map'];
 
 export const commands = [
-  { id: 'child', group: 'Topics', label: 'Add child', keys: ['Tab'], icon: 'child', needs: 'topic', run: (a) => a.addChild() },
-  { id: 'sibling', group: 'Topics', label: 'Add next', keys: ['Enter'], icon: 'sibling', needs: 'topic', run: (a) => a.addSibling('after') },
-  { id: 'siblingBefore', group: 'Topics', label: 'Add previous', keys: ['Shift+Enter'], needs: 'branch', run: (a) => a.addSibling('before') },
+  { id: 'child', group: 'Topics', label: 'Add child', short: 'Child', keys: ['Tab'], icon: 'child', needs: 'topic', run: (a) => a.addChild() },
+  { id: 'sibling', group: 'Topics', label: 'Add sibling', short: 'Sibling', keys: ['Enter'], icon: 'sibling', needs: 'topic', run: (a) => a.addSibling('after') },
+  { id: 'siblingBefore', group: 'Topics', label: 'Add sibling before', keys: ['Shift+Enter'], needs: 'branch', run: (a) => a.addSibling('before') },
   { id: 'wrap', group: 'Topics', label: 'Add parent', keys: ['Mod+Enter'], needs: 'branch', run: (a) => a.wrap() },
   { id: 'float', group: 'Topics', label: 'Add floating topic', keys: ['Mod+Shift+Enter'], run: (a) => a.addFloating() },
   { id: 'edit', group: 'Topics', label: 'Edit text', keys: ['Space', 'F2'], icon: 'edit', needs: 'topic', run: (a) => a.beginEdit(a.store.current) },
@@ -23,8 +23,10 @@ export const commands = [
   { id: 'arrows', group: 'Move', label: 'Walk the map', keys: ['Arrows'], helpOnly: true },
   { id: 'extend', group: 'Move', label: 'Select more', keys: ['Shift+Arrows'], helpOnly: true },
   { id: 'carry', group: 'Move', label: 'Move topic', keys: ['Alt+Arrows'], helpOnly: true },
+  { id: 'moveTo', group: 'Move', label: 'Move to another topic', keys: ['Alt+T'], needs: 'branch', run: (a) => a.openFinder({ moving: true }) },
   { id: 'selectAll', group: 'Move', label: 'Select all', keys: ['Mod+A'], run: (a) => a.selectAll() },
   { id: 'home', group: 'Move', label: 'Go to the centre', keys: ['Home'], run: (a) => a.goCentre() },
+  { id: 'tools', group: 'Move', label: 'Go to the topic tools', keys: ['Alt+F10'], needs: 'topic', run: (a) => a.focusTools() },
   { id: 'cut', group: 'Move', label: 'Cut', keys: ['Mod+X'], helpOnly: true },
   { id: 'copy', group: 'Move', label: 'Copy', keys: ['Mod+C'], helpOnly: true },
   { id: 'paste', group: 'Move', label: 'Paste topics or a list', keys: ['Mod+V'], helpOnly: true },
@@ -40,6 +42,7 @@ export const commands = [
 
   { id: 'fold', group: 'View', label: 'Fold', keys: ['Mod+/'], icon: 'fold', needs: 'topic', run: (a) => a.toggleFold(a.store.selection) },
   { id: 'foldAll', group: 'View', label: 'Fold or unfold everything', keys: ['Mod+Alt+/'], run: (a) => a.foldAll() },
+  ...[1, 2, 3].map((n) => ({ id: `levels${n}`, group: 'View', label: `Show ${n} ${n === 1 ? 'level' : 'levels'}`, keys: [`Mod+Alt+${n}`], run: (a) => a.showLevels(n) })),
   { id: 'fit', group: 'View', label: 'Fit map', keys: ['Mod+0'], icon: 'fit', run: (a) => a.view.fit() },
   { id: 'zoomIn', group: 'View', label: 'Zoom in', keys: ['Mod+=', 'Mod+Shift+='], icon: 'plus', run: (a) => a.view.zoomAt(1.25, undefined, undefined, true) },
   { id: 'zoomOut', group: 'View', label: 'Zoom out', keys: ['Mod+-'], icon: 'minus', run: (a) => a.view.zoomAt(0.8, undefined, undefined, true) },

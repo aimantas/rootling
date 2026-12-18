@@ -1,7 +1,7 @@
 // Advanced mode: everything a topic and a map can do, in one side panel.
 import { choices, h, tint } from './dom.js';
 import { icon } from './icons.js';
-import { allTags, cleanTag, LINES, SHAPES, SIZES, SPACINGS, walkDoc } from './model.js';
+import { allTags, cleanTag, SHAPES, SIZES, walkDoc } from './model.js';
 
 const capital = (s) => s[0].toUpperCase() + s.slice(1);
 
@@ -55,7 +55,6 @@ export function createInspector({ app, store, view, host }) {
 
   function map() {
     const { doc } = store;
-    const change = (key, none) => (v) => { store.change((d) => { if (v === none) delete d[key]; else d[key] = v; }); };
     const { filter } = app;
     const flip = (key, value) => h('button', {
       type: 'button', ariaPressed: String(filter?.key === key && filter.value === value), data: { key: `filter:${key}:${value}` },
@@ -77,8 +76,6 @@ export function createInspector({ app, store, view, host }) {
     ];
     return [
       ...(filters.length ? [row('Show', h('div', { className: 'filters' }, filters))] : []),
-      row('Lines', choices('Lines', LINES.map((l) => [l, capital(l), icon(`line-${l}`)]), doc.line ?? 'curved', change('line', 'curved'))),
-      row('Spacing', choices('Spacing', SPACINGS.map((s) => [s, capital(s)]), doc.spacing ?? 'normal', change('spacing', 'normal'))),
       h('p', { className: 'count' }, `${topics} topics${tasks ? `, ${done} of ${tasks} tasks done` : ''}`),
     ];
   }
@@ -92,6 +89,7 @@ export function createInspector({ app, store, view, host }) {
     const typed = focus?.matches('input[type=text]') && shown === now ? focus.value : '';
     shown = now;
     host.replaceChildren(
+      h('button', { type: 'button', className: 'shut', ariaLabel: 'Close', innerHTML: icon('close'), onclick: () => app.toggleAdvanced(false) }),
       ...(store.current ? [h('h2', {}, store.selection.length > 1 ? `${store.selection.length} topics` : 'Topic'), ...topic()] : []),
       h('h2', {}, 'Map'), ...map(),
     );

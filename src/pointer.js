@@ -37,7 +37,7 @@ export function attachPointer({ canvas, view, store, app }) {
     else if (id && app.picking) app.finishConnect(id);
     else if (id) {
       const had = store.selection.includes(id);
-      if (many) app.select(had ? store.selection.filter((s) => s !== id) : [...store.selection, id]);
+      if (e.shiftKey && app.selectRange(id)) { /* The whole run of siblings is selected now. */ } else if (many) app.select(had ? store.selection.filter((s) => s !== id) : [...store.selection, id]);
       else if (!had) app.select(id);
       act = grip ? { kind: 'resize', start, id } : { kind: 'press', start, id, onPicture, collapse: had && !many };
     } else if (line) {
@@ -265,7 +265,7 @@ export function attachPointer({ canvas, view, store, app }) {
   canvas.addEventListener('click', (e) => {
     const id = topicAt(e.target);
     if (e.target.closest('.knob')) app.toggleFold([id]);
-    else if (e.target.closest('.check')) app.cycleTask([id]);
+    else if (e.target.closest('.check')) app.tick(id);
     else if (e.target.closest('.unpic')) app.removeImage(id);
     else if (e.target.closest('.noted')) { app.select(id); app.run('details'); }
   });

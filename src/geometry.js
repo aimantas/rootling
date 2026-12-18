@@ -2,15 +2,16 @@
 const r = (n) => Math.round(n * 10) / 10;
 const at = (a, b, t) => a + (b - a) * t;
 
-/** Where a branch leaves its parent and meets its child. */
-export function ends(a, b) {
+/** Where a branch leaves its parent and meets its child. Branches spread along the edge of the centre. */
+export function ends(a, b, line) {
+  const spread = a.kind === 'root' && line !== 'angled' ? (b.port ?? 0) * 0.6 : 0;
   if (b.axis === 'y') {
-    return { s: { x: a.x + a.w / 2, y: a.kind === 'root' ? a.y + a.h * 0.6 : a.y + a.h }, e: { x: b.x + b.w / 2, y: b.y } };
+    return { s: { x: a.x + a.w * (0.5 + spread), y: a.kind === 'root' ? a.y + a.h - 8 : a.y + a.h }, e: { x: b.x + b.w / 2, y: b.y } };
   }
   const d = b.side;
   const level = (box) => (box.shape === 'line' ? box.y + box.h - 1 : box.y + box.h / 2);
   return {
-    s: { x: a.kind === 'root' ? a.x + a.w * (0.5 + d * 0.3) : d > 0 ? a.x + a.w : a.x, y: level(a) },
+    s: { x: (d > 0 ? a.x + a.w : a.x) - (a.kind === 'root' ? d * 8 : 0), y: level(a) + a.h * spread },
     e: { x: d > 0 ? b.x : b.x + b.w, y: level(b) },
   };
 }
@@ -45,7 +46,7 @@ export function curve(s, e, axis, line) {
 }
 
 /** A filled branch that starts thick at the centre and thins out. */
-export function taper(s, e, axis, line, from = 10, to = 3) {
+export function taper(s, e, axis, line, from = 7, to = 2.5) {
   const [a, b] = handles(s, e, axis, line);
   const left = [];
   const right = [];
@@ -65,7 +66,7 @@ export function taper(s, e, axis, line, from = 10, to = 3) {
 
 /** Path for the branch into `b`, and whether it is a filled shape. */
 export function branch(a, b, line = 'curved') {
-  const { s, e } = ends(a, b);
+  const { s, e } = ends(a, b, line);
   return b.kind === 'main' && line !== 'angled'
     ? { d: taper(s, e, b.axis, line), filled: true }
     : { d: curve(s, e, b.axis, line), filled: false };

@@ -73,6 +73,7 @@ export function createLibrary({ app, view, toast }) {
     const tab = (id, name, total, picture) => {
       const b = h('button', { type: 'button', onclick: () => go(id) }, h('span', { className: 'glyph', innerHTML: icon(picture) }), h('span', { className: 'label' }, name), total === null ? null : h('small', {}, String(total)));
       if (id === (atStart ? 'start' : project)) b.setAttribute('aria-current', 'true');
+      if (picture === 'folder') b.classList.add('folder');
       if (id === 'start') return b;
       b.addEventListener('dragover', (e) => {
         if (!e.dataTransfer.types.includes(DRAG)) return;
@@ -86,12 +87,17 @@ export function createLibrary({ app, view, toast }) {
       });
       return b;
     };
+    // On a phone one menu stands in for the project tabs.
+    const places = h('select', { className: 'places', ariaLabel: 'Projects', onchange: () => go(places.value) },
+      h('option', { value: '', disabled: true, hidden: true }, 'Projects'), projects.map((p) => h('option', { value: p.id }, p.name)));
+    places.value = project ?? '';
+    places.classList.toggle('on', Boolean(project));
     const add = h('button', { type: 'button', className: 'add', innerHTML: `${icon('plus')}<span>New project</span>` });
     add.addEventListener('click', () => renameInPlace(add, '', addProject));
     $('#projects').replaceChildren(
       h('div', { className: 'brand' }, h('img', { className: 'logo', src: logo(app.accent), alt: '', width: 28, height: 28 }), 'Rootling'),
       tab('start', 'Home', null, 'home'), tab(null, 'All maps', own.length, 'grid'),
-      h('h2', {}, 'Projects'), ...projects.map((p) => tab(p.id, p.name, count(p.id), 'folder')), add,
+      h('h2', {}, 'Projects'), ...projects.map((p) => tab(p.id, p.name, count(p.id), 'folder')), ...(projects.length ? [places] : []), add,
       h('button', { type: 'button', className: 'look', ariaLabel: 'Appearance', popovertarget: 'look' }, h('span', { className: 'glyph', innerHTML: icon('style') }), h('span', { className: 'label' }, 'Appearance')),
     );
     $('#start').hidden = !atStart;
@@ -146,7 +152,7 @@ export function createLibrary({ app, view, toast }) {
       act('Rename', () => renameInPlace(name, m.title, async (title) => { await app.renameMap(m.id, title); refresh(); })),
       act('Duplicate', () => copy(m, { title: `${m.title} copy` })),
       act('Save as template', () => copy(m, { template: true })),
-      ...(projects.length ? [select] : []),
+      ...(projects.length ? [h('h3', {}, 'Project'), select] : []),
       h('h3', {}, 'Download'),
       h('div', { className: 'formats' }, [['json', 'JSON'], ['md', 'Markdown'], ['opml', 'OPML'], ['png', 'PNG'], ['svg', 'SVG']].map(([kind, label]) => act(label, () => app.download(kind, { id: m.id })))),
       h('hr'),

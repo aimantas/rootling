@@ -9,8 +9,8 @@ const SETS = {
 const DARK = { bright: ['#86a6ff', '#ff9182', '#5fd0cb', '#f78fc8', '#b9a0ff', '#ffac70', '#78d293', '#f0c552'] };
 
 export const THEMES = {
-  light: { canvas: '#f6f6f7', ink: '#1b1c20', root: '#1b1c20', onRoot: '#ffffff', loose: '#5d5f68', link: '#52555e' },
-  dark: { canvas: '#141518', ink: '#ecedf0', root: '#f2f3f5', onRoot: '#1b1c20', loose: '#a3a6b0', link: '#adb0ba' },
+  light: { canvas: '#f6f6f7', panel: '#ffffff', ink: '#1b1c20', root: '#1b1c20', onRoot: '#ffffff', loose: '#5d5f68', link: '#52555e' },
+  dark: { canvas: '#141518', panel: '#1e2024', ink: '#ecedf0', root: '#f2f3f5', onRoot: '#1b1c20', loose: '#a3a6b0', link: '#adb0ba' },
 };
 
 /** The app's own colour: start panel, logo and selection. The first one is the default. */
@@ -34,9 +34,9 @@ export function contrast(a, b) {
 export const onColor = (hex) => (contrast(hex, '#ffffff') >= contrast(hex, '#121316') ? '#ffffff' : '#121316');
 
 /** A chosen colour stays exactly as chosen unless it would disappear into the canvas. */
-export function clear(hex, theme, least = theme === 'dark' ? 2 : 1.3) {
+export function clear(hex, theme, least = theme === 'dark' ? 2 : 1.3, on = THEMES[theme].canvas) {
   let out = hex;
-  for (let i = 0; i < 24 && contrast(out, THEMES[theme].canvas) < least; i += 1) out = mix(out, theme === 'dark' ? 255 : 0, 0.08);
+  for (let i = 0; i < 40 && contrast(out, on) < least; i += 1) out = mix(out, theme === 'dark' ? 255 : 0, 0.08);
   return out;
 }
 

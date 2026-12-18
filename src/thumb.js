@@ -5,7 +5,7 @@ import { THEMES, colorsFor, onColor } from './palettes.js';
 import { escapeXml as esc } from './io.js';
 import { walkDoc } from './model.js';
 
-const SIZE = { root: 21, main: 16, float: 15.5, sub: 14.5 };
+const SIZE = { root: 22, main: 17, float: 16.5, sub: 16 };
 let pen = null;
 
 export function thumbnail(doc, theme) {
@@ -18,11 +18,11 @@ export function thumbnail(doc, theme) {
     const kind = depth === 0 ? (tree === doc.root ? 'root' : 'float') : depth === 1 && tree === doc.root ? 'main' : 'sub';
     pen.font = `600 ${SIZE[kind]}px system-ui, sans-serif`;
     const text = node.text.split('\n')[0].slice(0, 34);
-    const pad = kind === 'root' ? [48, 28] : kind === 'sub' ? [14, 9] : [28, 16];
+    const pad = kind === 'root' ? [48, 28] : kind === 'sub' ? [14, 8] : [28, 16];
     info.set(node.id, {
       text, kind, image: node.image,
       w: Math.max(pen.measureText(text).width, node.image?.w ?? 0) + pad[0],
-      h: (text || !node.image ? SIZE[kind] * 1.32 : 0) + (node.image ? node.image.h + 6 : 0) + pad[1],
+      h: (text || !node.image ? SIZE[kind] * 1.26 : 0) + (node.image ? node.image.h + 6 : 0) + pad[1],
     });
   });
   const { boxes, bounds } = layoutDoc(doc, (id) => info.get(id));

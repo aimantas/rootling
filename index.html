@@ -23,6 +23,7 @@
     <header class="bar left">
       <button id="go-home" type="button" aria-label="Home" data-tip="Home" data-keys="Alt+H"><img class="logo" src="icon.svg" alt="" width="28" height="28"></button>
       <button id="title" type="button" data-tip="All maps" data-keys="Alt+M"></button>
+      <span role="alert"><button id="unsaved" type="button" data-tip="This browser could not save the last change" hidden>Not saved · Download</button></span>
       <button data-cmd="new"></button>
     </header>
     <div class="bar right" role="toolbar" aria-label="Map">
@@ -38,8 +39,8 @@
     </div>
 
     <div id="strip" class="bar" role="toolbar" aria-label="Topic">
-      <button data-cmd="child"></button>
-      <button data-cmd="sibling"></button>
+      <button data-cmd="child" data-short></button>
+      <button data-cmd="sibling" data-short></button>
       <button data-cmd="edit"></button>
       <button data-cmd="image"></button>
       <span class="rule"></span>
@@ -51,6 +52,7 @@
       <button data-cmd="fold"></button>
       <span class="rule"></span>
       <button data-cmd="delete"></button>
+      <button id="more-button" type="button" popovertarget="more" aria-label="More" data-tip="More" data-icon="more"></button>
     </div>
 
     <div id="zoomer" class="bar" role="toolbar" aria-label="Zoom">
@@ -95,6 +97,18 @@
     <button data-cmd="saveTemplate" data-text="Save as template"></button>
     <button data-cmd="backup" data-text="Download all maps"></button>
   </div>
+  <div id="more" class="menu list" popover>
+    <div class="swatches"></div>
+    <button data-cmd="image" data-text></button>
+    <button data-cmd="task" data-text></button>
+    <button data-cmd="priority" data-text></button>
+    <button data-cmd="details" data-text></button>
+    <button data-cmd="connect" data-text></button>
+    <button data-cmd="fold" data-text></button>
+    <button data-cmd="moveTo" data-text></button>
+    <hr>
+    <button data-cmd="delete" data-text></button>
+  </div>
   <div id="colors" class="menu" popover><h3>Topic colour</h3><div id="swatches"></div></div>
   <div id="details" class="menu" popover>
     <textarea id="detail-note" rows="5" placeholder="Note" aria-label="Note"></textarea>
@@ -102,7 +116,7 @@
   </div>
 
   <dialog id="finder" aria-label="Find">
-    <input id="finder-input" role="combobox" aria-expanded="true" aria-controls="finder-list" placeholder="Find a topic or command" autocomplete="off" spellcheck="false">
+    <input id="finder-input" role="combobox" aria-expanded="true" aria-controls="finder-list" autocomplete="off" spellcheck="false">
     <ul id="finder-list" role="listbox" aria-label="Results"></ul>
   </dialog>
   <dialog id="templates" aria-labelledby="templates-title">

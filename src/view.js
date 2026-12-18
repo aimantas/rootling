@@ -38,6 +38,7 @@ export class View {
     this.theme = 'light';
     this.editing = null;
     this.dimmed = null;
+    this.quick = false;
   }
 
   // Camera --------------------------------------------------------------------
@@ -54,7 +55,7 @@ export class View {
 
   setCamera(cam, smooth = false) {
     const target = { ...this.cam, ...cam };
-    if (smooth && !still.matches && !document.hidden) {
+    if (smooth && !this.quick && !still.matches && !document.hidden) {
       this.#glide = { from: { ...this.cam }, to: target, start: performance.now() };
       this.#run();
     } else {
@@ -67,6 +68,9 @@ export class View {
   #applyCamera() {
     const { x, y, k } = this.cam;
     this.world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+    // The selection ring keeps its width on screen. Whole steps, so that zooming stays cheap.
+    const ring = clamp(Math.round(2 / k) / 2, 0.5, 4);
+    if (ring !== this.ring) this.world.style.setProperty('--ring', this.ring = ring);
     const grid = 28 * (k < 0.5 ? k * 2 : k);
     this.canvas.style.backgroundSize = `${grid}px ${grid}px`;
     this.canvas.style.backgroundPosition = `${x}px ${y}px`;
@@ -84,7 +88,7 @@ export class View {
   }
 
   /** Space the floating toolbars take from the canvas. */
-  get inset() { return { top: 72, bottom: 84, side: 28 }; }
+  get inset() { return { top: 72, bottom: Math.max(84, (this.covered?.() ?? 0) + 16), side: 28 }; }
 
   fitTo(ids) { this.fit(true, boundsOf(ids.map((id) => this.layout.boxes.get(id)).filter(Boolean))); }
 
@@ -241,6 +245,7 @@ export class View {
     const picked = new Set(selection);
     for (const [id, el] of this.els) {
       el.classList.toggle('selected', picked.has(id));
+      el.classList.toggle('also', picked.has(id) && id !== current);
       el.setAttribute('aria-selected', picked.has(id));
     }
     for (const [id, g] of this.lines) g.classList.toggle('selected', id === link);
@@ -259,7 +264,7 @@ export class View {
       const home = this.pos.get(box.parent) ?? box;
       from.set(box.id, known ?? { x: home.x, y: home.y });
     }
-    if (!animate || still.matches || document.hidden || !this.pos.size) {
+    if (!animate || this.quick || still.matches || document.hidden || !this.pos.size) {
       this.#motion = null;
       for (const b of boxes.values()) this.pos.set(b.id, { x: b.x, y: b.y });
       this.#draw();
@@ -276,7 +281,7 @@ export class View {
     const tick = (now) => {
       this.#raf = 0;
       if (this.#motion) {
-        const t = clamp((now - this.#motion.start) / 240, 0, 1);
+        const t = clamp((now - this.#motion.start) / 150, 0, 1);
         for (const b of this.layout.boxes.values()) {
           const f = this.#motion.from.get(b.id) ?? b;
           this.pos.set(b.id, { x: f.x + (b.x - f.x) * ease(t), y: f.y + (b.y - f.y) * ease(t) });
@@ -286,7 +291,7 @@ export class View {
       }
       if (this.#glide) {
         const { from, to, start } = this.#glide;
-        const t = clamp((now - start) / 260, 0, 1);
+        const t = clamp((now - start) / 170, 0, 1);
         const mix = (key) => from[key] + (to[key] - from[key]) * ease(t);
         this.cam = { x: mix('x'), y: mix('y'), k: mix('k') };
         if (t === 1) this.#glide = null;

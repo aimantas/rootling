@@ -75,7 +75,7 @@ export async function toSvg(view) {
       const p = place(part);
       const [line] = wrapped(el, view.cam.k, part);
       out.push(`<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${p.h / 2}" fill="${ink}" fill-opacity=".13"/>`);
-      if (line) out.push(`<text x="${b.x + line.x}" y="${b.y + line.y + 4}" font-size="11.5" font-weight="600" fill="${ink}">${esc(line.text)}</text>`);
+      if (line) out.push(`<text x="${b.x + line.x}" y="${b.y + line.y + 4.5}" font-size="13" font-weight="600" fill="${ink}">${esc(line.text)}</text>`);
     }
     if (node.progress !== undefined) {
       const p = place(el.querySelector('.ring'));

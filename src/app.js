@@ -3,10 +3,10 @@ import { View } from './view.js';
 import { attachPointer } from './pointer.js';
 import { findDrop, outward, step } from './spatial.js';
 import { byId, byKey, commands, GROUPS } from './commands.js';
-import { comboOf } from './keys.js';
+import { comboOf, types } from './keys.js';
 import { caps, setupTips } from './tips.js';
 import { icon } from './icons.js';
-import { ACCENTS, baseColors, clear, logo, onColor, swatches } from './palettes.js';
+import { ACCENTS, THEMES, baseColors, clear, logo, onColor, swatches } from './palettes.js';
 import { parseOutline, toMarkdown, toOpml, toOutline } from './io.js';
 import { backupFile, mapFile, openFile } from './files.js';
 import { addImage, fromDataUrl, sniff } from './images.js';
@@ -20,6 +20,7 @@ import * as storage from './storage.js';
 const $ = (sel) => document.querySelector(sel);
 const CLIP = 'application/x-rootling';
 const canvas = $('#canvas');
+const phone = matchMedia('(max-width: 760px)');
 
 const store = new model.Store(sampleDoc());
 const view = new View(canvas, store);
@@ -203,6 +204,9 @@ const app = {
     this.edit(ids, (n) => { if (next) n.task = next; else delete n.task; });
   },
 
+  /** The checkbox itself only ticks and unticks. */
+  tick(id) { this.edit([id], (n) => { n.task = n.task === 'done' ? 'todo' : 'done'; }); },
+
   setPriority(p) {
     const same = store.selection.every((id) => store.node(id).priority === p);
     this.edit(store.selection, (n) => { if (p && !same) n.priority = p; else delete n.priority; });
@@ -219,7 +223,7 @@ const app = {
     return [
       // Pressing the colour a topic already has gives it back its branch's colour.
       ...swatches(store.doc.palette, view.theme, store.doc.colors).map((hex, i) => swatch(`Colour ${i + 1}`, hex, node.color === i,
-        () => { $('#colors').hidePopover(); this.setColor(node.color === i && !main ? null : i); }, `color:${i}`)),
+        () => { $('#colors').hidePopover(); $('#more').hidePopover(); this.setColor(node.color === i && !main ? null : i); }, `color:${i}`)),
       well('Any colour', own ? node.color : '#2f5fe0', own, (hex, merge) => this.setColor(hex, merge)),
     ];
   },
@@ -252,6 +256,14 @@ const app = {
     if (!open.length) return;
     const fold = !store.node(open[0]).folded;
     this.edit(open, (n) => { if (fold) n.folded = true; else delete n.folded; });
+  },
+
+  /** Open the map down to a depth. Folds further down stay as they were. */
+  showLevels(n) {
+    const inner = [...store.index.values()].filter((e) => e.node.children.length && e.depth <= n);
+    this.edit(inner.map((e) => e.node.id), (node) => { if (store.index.get(node.id).depth === n) node.folded = true; else delete node.folded; });
+    if (!view.layout.boxes.has(store.current)) this.select(store.doc.root.id);
+    view.fit();
   },
 
   foldAll() {
@@ -316,6 +328,7 @@ const app = {
     $('.bar [data-cmd=advanced]').setAttribute('aria-pressed', open);
     storage.setPref('advanced', open);
     drawInspector();
+    if (open && store.current) view.reveal(store.current);
   },
 
   /** Work out which topics stay bright while a filter or focus is on. */
@@ -358,7 +371,23 @@ const app = {
     const { parent } = view.layout.boxes.get(to);
     if (parent) this.recall.set(parent, to);
     if (this.picking) this.aim(to);
-    else this.select(extend ? [...store.selection.filter((id) => id !== to), to] : to);
+    else if (!extend) this.select(to);
+    // Going back over the last step lets go of it again.
+    else if (store.selection.at(-2) === to) this.select(store.selection.slice(0, -1));
+    else this.select([...store.selection.filter((id) => id !== to), to]);
+  },
+
+  /** Select every sibling from the first picked topic to this one. */
+  selectRange(id) {
+    const [from] = store.selection;
+    const parent = store.index.get(id)?.parent;
+    if (!parent || from === id || store.index.get(from)?.parent !== parent) return false;
+    const { boxes } = view.layout;
+    const row = parent.children.map((c) => c.id).filter((c) => boxes.get(c)?.side === boxes.get(id).side);
+    const [a, b] = [row.indexOf(from), row.indexOf(id)];
+    if (a < 0) return false;
+    this.select([from, ...row.slice(Math.min(a, b), Math.max(a, b) + 1).filter((c) => c !== from && c !== id), id]);
+    return true;
   },
 
   goCentre() {
@@ -468,6 +497,8 @@ const app = {
     });
   },
 
+  focusTools() { tools()[0]?.focus(); },
+
   toggleOutline(open = $('#outline').hidden) {
     $('#outline').hidden = !open;
     $('[data-cmd=outline]').setAttribute('aria-pressed', open);
@@ -482,9 +513,14 @@ const app = {
 
   openHelp() { $('#help').showModal(); },
 
-  openFinder() {
-    $('#finder').showModal();
+  /** Find anything, or pick the topic that the selection moves under. */
+  openFinder({ moving = false } = {}) {
+    const ids = model.topmost(store.doc, store.selection).filter((id) => id !== store.doc.root.id);
+    mover = moving ? { ids, inside: new Set() } : null;
+    if (moving) for (const id of ids) model.walk(store.node(id), (n) => mover.inside.add(n.id));
+    $('#finder-input').placeholder = moving ? 'Move to which topic?' : 'Find a topic or command';
     $('#finder-input').value = '';
+    $('#finder').showModal();
     drawFinder();
     storage.listMaps().then((maps) => { shelf = maps.filter((m) => !m.template); if ($('#finder-input').value) drawFinder(); });
   },
@@ -536,10 +572,12 @@ const app = {
   },
 
   /** Save a new map into a project, open it and get ready to name it. */
-  async createMap(doc, project = null, { named = false } = {}) {
-    await storage.saveMap(doc, { project }).catch(() => toast('This map could not be saved. Download it to keep it.'));
+  async createMap(doc, project = null, { named = false, branch = false } = {}) {
+    await storage.saveMap(doc, { project }).then(() => saved(true), () => saved(false));
     await this.show(doc);
     if (!named) this.beginEdit(doc.root.id, { all: true });
+    // The centre already has its name, so typing goes on with the first branch.
+    else if (branch) this.addChild();
   },
 
   async renameMap(id, title) {
@@ -660,11 +698,16 @@ function flush() {
   timer = 0;
   const { doc } = store;
   saving = storage.saveMap(doc).then(() => {
+    saved(true);
     if (!timer) storage.clearDraft();
     channel.postMessage(doc.id);
-  }, () => toast('This map could not be saved. Download it to keep your changes.'));
+  }, () => saved(false));
   return saving;
 }
+
+/** A failed save stays on screen until one works, because the only copy is in this tab. */
+function saved(ok) { $('#unsaved').hidden = ok; }
+$('#unsaved').addEventListener('click', () => app.download('json'));
 
 // A closing tab may not finish a database write, so leave a copy that the next visit picks up.
 document.addEventListener('visibilitychange', () => {
@@ -708,7 +751,7 @@ function toast(message = '', action, run) {
 
 function applyAccent() {
   const { accent } = app;
-  const vars = { hero: accent, 'on-hero': onColor(accent), accent: clear(accent, view.theme, 3) };
+  const vars = { hero: accent, 'on-hero': onColor(accent), accent: view.theme === 'dark' ? clear(accent, 'dark', 4.5, THEMES.dark.panel) : clear(accent, 'light', 3) };
   for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty(`--${name}`, value);
   for (const img of document.querySelectorAll('img.logo')) img.src = logo(accent);
   $('#favicon').href = logo(accent);
@@ -735,6 +778,7 @@ for (const b of document.querySelectorAll('[data-cmd]')) {
   b.type = 'button';
   if (c.icon && !b.hasAttribute('data-text')) {
     b.innerHTML = icon(c.icon);
+    if (b.hasAttribute('data-short')) b.append(h('span', {}, c.short));
     b.setAttribute('aria-label', c.label);
   } else b.textContent = c.label;
   if (!b.hasAttribute('data-text')) {
@@ -755,13 +799,28 @@ for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = icon(e
 function drawStrip() {
   const { selection, link, doc } = store;
   $('#strip').classList.toggle('open', selection.length > 0 || Boolean(link));
+  // Enter on the centre adds a child, so a second button for the same thing is left out.
+  $('#strip [data-cmd=sibling]').hidden = store.current === doc.root.id;
   for (const b of document.querySelectorAll('[data-cmd]')) b.disabled = !app.allows(byId.get(b.dataset.cmd));
-  if (!tint.busy) $('#swatches').replaceChildren(...(selection.length ? app.topicSwatches(store.node(store.current)) : []));
+  if (!tint.busy) for (const el of document.querySelectorAll('#swatches, #more .swatches')) el.replaceChildren(...(selection.length ? app.topicSwatches(store.node(store.current)) : []));
   $('#color-button').style.setProperty('--branch', view.colors?.get(store.current) ?? 'currentColor');
   $('#color-button').disabled = !selection.length;
   $('#title').textContent = doc.title;
   if (!library.visible) document.title = `${doc.title} · Rootling`;
 }
+
+$('#more').addEventListener('beforetoggle', (e) => { if (e.newState === 'open') e.target.style.left = `${$('#strip').getBoundingClientRect().left}px`; });
+const tools = () => [...$('#strip').querySelectorAll('button:not(:disabled)')].filter((b) => b.offsetWidth);
+$('#strip').addEventListener('keydown', (e) => {
+  const list = tools();
+  const at = list.indexOf(document.activeElement);
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1 + list.length, Home: 0, End: list.length - 1 }[e.key];
+  if (e.key === 'Escape') canvas.focus({ preventScroll: true });
+  else if (to === undefined) return;
+  else list[to % list.length].focus();
+  e.preventDefault();
+  e.stopPropagation();
+});
 
 function drawStyle() {
   if (tint.busy) return;
@@ -769,6 +828,8 @@ function drawStyle() {
   const named = { named: true };
   const label = (text) => h('h3', {}, text);
   const bars = (colors) => `<em>${colors.slice(0, 4).map((c) => `<i style="background:${c}"></i>`).join('')}</em>`;
+  const capital = (s) => s[0].toUpperCase() + s.slice(1);
+  const change = (key, none) => (v) => { store.change((d) => { if (v === none) delete d[key]; else d[key] = v; }); };
   const own = doc.colors ?? storage.getPref('colors', null) ?? baseColors(doc);
   // The app's own look is offered in the map's Style menu and on the start screen.
   const look = () => [
@@ -781,8 +842,12 @@ function drawStyle() {
   $('#style').replaceChildren(
     label('Layout'),
     choices('Layout', [['map', 'Both sides', icon('map')], ['right', 'To the right', icon('right')], ['down', 'Top down', icon('down')]], doc.layout, (v) => app.setLayout(v), named),
+    label('Lines'),
+    choices('Lines', model.LINES.map((l) => [l, capital(l), icon(`line-${l}`)]), doc.line ?? 'curved', change('line', 'curved'), named),
+    label('Spacing'),
+    choices('Spacing', model.SPACINGS.map((s) => [s, capital(s)]), doc.spacing ?? 'normal', change('spacing', 'normal')),
     label('Branch colours'),
-    choices('Colours', model.PALETTES.map((p) => [p, p[0].toUpperCase() + p.slice(1), bars(swatches(p, view.theme, own))]), doc.palette, (v) => app.setPalette(v), named),
+    choices('Colours', model.PALETTES.map((p) => [p, capital(p), bars(swatches(p, view.theme, own))]), doc.palette, (v) => app.setPalette(v), named),
     ...(doc.palette === 'custom' ? [h('div', { className: 'swatches mine' }, doc.colors.map((hex, i) => well(`Change colour ${i + 1}`, hex, true, (v, merge) => app.tintPalette(i, v, merge))))] : []),
     ...look(),
   );
@@ -815,10 +880,10 @@ function drawOutline() {
     b.style.setProperty('--branch', view.colors.get(node.id));
     b.classList.toggle('top', !parent);
     if (picked.has(node.id)) b.setAttribute('aria-current', 'true');
-    b.addEventListener('click', () => app.jump(node.id));
+    b.addEventListener('click', () => { app.jump(node.id); if (phone.matches) app.toggleOutline(false); });
     rows.push(b);
   });
-  host.replaceChildren(...rows);
+  host.replaceChildren(h('button', { type: 'button', className: 'shut', ariaLabel: 'Close', innerHTML: icon('close'), onclick: () => app.toggleOutline(false) }), ...rows);
   host.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -836,19 +901,37 @@ for (const group of GROUPS) {
 let found = [];
 let active = 0;
 let shelf = [];
+let mover = null;
+
+/** How well a topic answers a search: 0 is best. Says which tag or note it was found by. */
+function match(node, q) {
+  const text = node.text.toLowerCase();
+  const at = text.indexOf(q);
+  if (at >= 0) return { rank: at === 0 ? 0 : /[\p{L}\p{N}]/u.test(text[at - 1]) ? 2 : 1 };
+  const tag = node.tags?.find((t) => t.toLowerCase().includes(q.replace(/^#/, '')));
+  if (tag) return { rank: 3, hint: `#${tag}` };
+  return node.note?.toLowerCase().includes(q) ? { rank: 4, hint: 'In its note' } : null;
+}
+function marked(text, q) {
+  const at = q ? text.toLowerCase().indexOf(q) : -1;
+  return at < 0 ? [text] : [text.slice(0, at), h('mark', {}, text.slice(at, at + q.length)), text.slice(at + q.length)];
+}
 function drawFinder() {
   const q = $('#finder-input').value.trim().toLowerCase();
-  const topics = q ? [...store.index.values()].filter((e) => `${e.node.text} ${e.node.note ?? ''} ${(e.node.tags ?? []).join(' ')}`.toLowerCase().includes(q)).slice(0, 30)
-    .map((e) => ({ label: e.node.text || 'Image', hint: e.parent?.text ?? '', color: view.colors.get(e.node.id), run: () => app.jump(e.node.id) })) : [];
-  const actions = commands.filter((c) => c.run && !c.hidden && c.id !== 'find' && app.allows(c) && c.label.toLowerCase().includes(q))
+  const go = (id) => (mover ? app.drop(mover.ids, { parent: id }) : app.jump(id));
+  const topics = q || mover ? [...store.index.values()].filter((e) => !mover?.inside.has(e.node.id))
+    .map((e) => ({ e, hit: match(e.node, q) })).filter((x) => x.hit).sort((a, b) => a.hit.rank - b.hit.rank).slice(0, 30)
+    .map(({ e, hit }) => ({ label: e.node.text || 'Image', hint: hit.hint ?? e.parent?.text ?? '', color: view.colors.get(e.node.id), run: () => go(e.node.id) })) : [];
+  const actions = mover ? [] : commands.filter((c) => c.run && !c.hidden && c.id !== 'find' && app.allows(c) && c.label.toLowerCase().includes(q))
     .map((c) => ({ label: c.label, keys: c.keys?.[0], run: () => app.run(c.id) }));
-  const maps = q ? shelf.filter((m) => m.id !== store.doc.id && m.title.toLowerCase().includes(q)).slice(0, 8)
+  const maps = q && !mover ? shelf.filter((m) => m.id !== store.doc.id && m.title.toLowerCase().includes(q)).slice(0, 8)
     .map((m) => ({ label: m.title, hint: 'Map', run: () => app.openMap(m.id) })) : [];
   found = [...topics, ...maps, ...actions];
   active = 0;
   $('#finder-list').replaceChildren(...found.map((f, i) => {
     const li = Object.assign(document.createElement('li'), { id: `found-${i}`, role: 'option' });
-    const label = Object.assign(document.createElement('span'), { className: 'label', textContent: f.label });
+    const label = Object.assign(document.createElement('span'), { className: 'label' });
+    label.append(...marked(f.label, q));
     if (f.color) { li.classList.add('topic-hit'); li.style.setProperty('--branch', f.color); }
     li.append(label);
     if (f.hint) li.append(Object.assign(document.createElement('span'), { className: 'hint', textContent: f.hint }));
@@ -857,19 +940,22 @@ function drawFinder() {
     li.addEventListener('click', () => choose(i));
     return li;
   }));
+  if (!found.length) $('#finder-list').append(h('li', { className: 'none', role: 'presentation' }, 'No matches'));
   point(0);
 }
 function point(i, scroll = true) {
   active = Math.max(0, Math.min(found.length - 1, i));
+  if (!found.length) { $('#finder-input').removeAttribute('aria-activedescendant'); return; }
   [...$('#finder-list').children].forEach((li, n) => li.setAttribute('aria-selected', n === active));
   $('#finder-input').setAttribute('aria-activedescendant', `found-${active}`);
   if (scroll) $('#finder-list').children[active]?.scrollIntoView({ block: 'nearest' });
 }
 function choose(i) {
   const hit = found[i];
+  if (!hit) return;
   $('#finder').close();
   canvas.focus({ preventScroll: true });
-  hit?.run();
+  hit.run();
 }
 $('#finder-input').addEventListener('input', drawFinder);
 $('#finder-input').addEventListener('keydown', (e) => {
@@ -898,6 +984,8 @@ $('#image-file').addEventListener('change', (e) => { app.placeImages([...e.targe
 const pointer = attachPointer({ canvas, view, store, app });
 
 document.addEventListener('keydown', (e) => {
+  // A held key moves faster than an animation, so positions jump instead.
+  view.quick = e.repeat;
   if (app.draft) {
     if (e.isComposing || e.keyCode === 229) return;
     const combo = comboOf(e);
@@ -932,8 +1020,7 @@ document.addEventListener('keydown', (e) => {
     app.run(c.id);
     return;
   }
-  const typed = (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) || e.keyCode === 229;
-  if (onCanvas && typed && store.current && !app.picking) app.beginEdit(store.current, { clear: true });
+  if (onCanvas && types(e) && store.current && !app.picking) app.beginEdit(store.current, { clear: true });
 });
 
 canvas.addEventListener('input', () => view.render({ animate: false }));
@@ -1024,6 +1111,8 @@ addEventListener('drop', async (e) => {
 
 // Start -------------------------------------------------------------------------
 
+// On a phone the Advanced panel covers the bottom of the map.
+view.covered = () => (phone.matches ? $('#inspector').offsetHeight : 0);
 view.onCamera = (cam) => { $('#zoom').textContent = `${Math.round(cam.k * 100)}%`; };
 store.subscribe((event) => {
   if (event.loaded) return;
@@ -1047,9 +1136,11 @@ try {
 }
 
 applyTheme(storage.getPref('theme', null));
-app.toggleOutline(storage.getPref('outline', false));
-// On a phone the panel would cover the map, so it only opens when asked.
-if (innerWidth > 760 && storage.getPref('advanced', false)) app.toggleAdvanced(true);
+// On a phone a panel would cover the map, so it only opens when asked.
+if (!phone.matches) {
+  if (storage.getPref('outline', false)) app.toggleOutline(true);
+  if (storage.getPref('advanced', false)) app.toggleAdvanced(true);
+}
 
 /** The open map is in the address, so reload, Back and bookmarks return to it. */
 function address(id) {

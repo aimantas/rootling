@@ -8,6 +8,8 @@ const shown = (node) => (node.folded ? [] : node.children);
 
 const FACTOR = { compact: 0.7, normal: 1, roomy: 1.6 };
 const GROUP_PAD = 11;
+/** Where a branch starts along its parent's edge, from -0.5 to 0.5. */
+const portOf = (i, kids) => (i + 0.5) / kids.length - 0.5;
 const pad = (node) => (node.group ? GROUP_PAD * 2 : 0);
 
 /** The outline a topic is drawn with, once defaults are applied. */
@@ -64,11 +66,11 @@ function placeAcross(boxes, tree, treeKind, cx, cy, sizeOf, gap, split) {
     span.set(node.id, s);
     return s;
   };
-  const put = (node, kind, parent, depth, side, edge, y) => {
+  const put = (node, kind, parent, depth, side, edge, y, port = 0) => {
     const { w, h } = sizeOf(node.id);
     const x = side === 0 ? edge - w / 2 : side > 0 ? edge : edge - w;
     const shape = shapeOf(node, kind);
-    boxes.set(node.id, { id: node.id, parent, depth, kind, side, axis: 'x', tree: tree.id, shape, reach: gap[kind][0], x, y: y - h / 2, w, h });
+    boxes.set(node.id, { id: node.id, parent, depth, kind, side, axis: 'x', tree: tree.id, shape, reach: gap[kind][0], port, x, y: y - h / 2, w, h });
     const lanes = side !== 0 ? [[side, shown(node)]] : [
       [1, shown(node).filter((c) => !split || c.side !== 'left')],
       [-1, shown(node).filter((c) => split && c.side === 'left')],
@@ -76,8 +78,8 @@ function placeAcross(boxes, tree, treeKind, cx, cy, sizeOf, gap, split) {
     for (const [dir, kids] of lanes) {
       const next = dir > 0 ? x + w + gap[kind][0] : x - gap[kind][0];
       let top = y - stack(kids, kind) / 2;
-      for (const kid of kids) {
-        put(kid, kindBelow(kind), node.id, depth + 1, dir, next, top + span.get(kid.id) / 2);
+      for (const [i, kid] of kids.entries()) {
+        put(kid, kindBelow(kind), node.id, depth + 1, dir, next, top + span.get(kid.id) / 2, portOf(i, kids));
         top += span.get(kid.id) + gap[kind][1];
       }
     }
@@ -100,14 +102,14 @@ function placeDown(boxes, tree, treeKind, cx, cy, sizeOf, gap) {
   measure(tree, treeKind, 0);
   const tops = [cy - sizeOf(tree.id).h / 2];
   rows.forEach((row, i) => { tops[i + 1] = tops[i] + row.h + row.gap; });
-  const put = (node, kind, parent, depth, x) => {
+  const put = (node, kind, parent, depth, x, port = 0) => {
     const { w, h } = sizeOf(node.id);
     const shape = shapeOf(node, kind, 'down');
-    boxes.set(node.id, { id: node.id, parent, depth, kind, side: 1, axis: 'y', tree: tree.id, shape, reach: gap[kind][0], x: x - w / 2, y: tops[depth], w, h });
+    boxes.set(node.id, { id: node.id, parent, depth, kind, side: 1, axis: 'y', tree: tree.id, shape, reach: gap[kind][0], port, x: x - w / 2, y: tops[depth], w, h });
     let left = x - span.get(node.id).inner / 2;
-    for (const kid of shown(node)) {
+    for (const [i, kid] of shown(node).entries()) {
       const { outer } = span.get(kid.id);
-      put(kid, kindBelow(kind), node.id, depth + 1, left + outer / 2);
+      put(kid, kindBelow(kind), node.id, depth + 1, left + outer / 2, portOf(i, shown(node)));
       left += outer + gap[kind][1];
     }
   };

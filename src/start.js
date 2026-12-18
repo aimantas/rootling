@@ -33,19 +33,21 @@ export function drawStart({ host, app, maps, projects, card, tile, projectCard, 
   const plain = (text, run) => h('button', { type: 'button', className: 'soft', onclick: run }, text);
 
   const topic = h('input', { id: 'start-topic', type: 'text', placeholder: 'What is it about?', ariaLabel: 'What is your map about?', autocomplete: 'off', maxLength: 200 });
-  const hero = h('div', { className: 'hero' },
+  const tour = () => app.createMap(sampleDoc(), null, { named: true });
+  const hero = h('div', { className: recent.length ? 'hero small' : 'hero' },
     h('div', { className: 'hero-copy' },
       h('h1', {}, 'Start a mind map'),
       h('form', {
         onsubmit: (e) => {
           e.preventDefault();
           const title = topic.value.trim();
-          app.createMap(createDoc(title || undefined), null, { named: Boolean(title) });
+          app.createMap(createDoc(title || undefined), null, { named: Boolean(title), branch: Boolean(title) });
         },
       }, topic, h('button', { type: 'submit' }, 'Create map')),
       h('div', { className: 'hero-more' },
         h('button', { type: 'button', innerHTML: `${icon('grid')}Use a template`, onclick: pick }),
-        h('button', { type: 'button', innerHTML: `${icon('folder')}Open a file`, onclick: () => app.run('open') }))),
+        h('button', { type: 'button', innerHTML: `${icon('folder')}Open a file`, onclick: () => app.run('open') }),
+        recent.length ? null : h('button', { type: 'button', innerHTML: `${icon('map')}Open the tour`, onclick: tour }))),
     h('div', { className: 'hero-art', innerHTML: growth(app.accent) }));
 
   const ideas = ['project', 'brainstorm', 'meeting', 'week'].map((id) => TEMPLATES.find((t) => t.id === id));
@@ -57,15 +59,15 @@ export function drawStart({ host, app, maps, projects, card, tile, projectCard, 
 
   host.replaceChildren(hero,
     ...(recent.length ? [section('Recent maps', recent.length > 4 ? link('All maps', () => go(null)) : null, recent.slice(0, 4).map(card), 'four')] : []),
-    // Projects come first once there are any.
-    ...(projects.length ? [folders, starters] : [starters, folders]),
+    // Projects come first once there are any, and wait until there is a map to put in one.
+    ...(projects.length ? [folders, starters] : recent.length ? [starters, folders] : [starters]),
     h('section', { className: 'know' },
-      h('div', {}, h('h2', {}, 'Keys to know'), key('Add a child', 'Tab'), key('Add the next topic', 'Enter'), key('Move around', 'Arrows'), key('Find anything', 'Mod+K'),
+      h('div', {}, h('h2', {}, 'Keys to know'), key('Add a child', 'Tab'), key('Add a sibling', 'Enter'), key('Move around', 'Arrows'), key('Find anything', 'Mod+K'),
         plain('All shortcuts', () => app.run('help'))),
       h('div', {}, h('h2', {}, 'Your maps'), h('p', {}, recent.length ? `${count}, saved in this browser on this device. Nothing is uploaded.` : 'Maps are saved in this browser on this device. Nothing is uploaded.'),
         h('p', {}, 'Clearing the browser’s site data deletes them, so download a copy now and then.'),
         recent.length ? plain('Download all maps', () => app.run('backup')) : null),
       h('div', {}, h('h2', {}, 'New here?'), h('p', {}, 'The tour is a small map you can edit, drag and break.'),
         h('p', {}, 'You can open XMind, Markdown and OPML files too.'),
-        plain('Open the tour', () => app.createMap(sampleDoc(), null, { named: true })))));
+        plain('Open the tour', tour))));
 }

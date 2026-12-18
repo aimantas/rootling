@@ -154,6 +154,8 @@ export function move(doc, ids, target, { copy = false } = {}) {
   if (!top.length) return [];
   if (target.parent && !copy && top.some((id) => contains(index.get(id).node, target.parent))) return [];
   const nodes = top.map((id) => (copy ? cloneNode(index.get(id).node) : detach(doc, id)));
+  // What was moved stays in sight, so it can be selected and moved again.
+  if (target.parent) delete index.get(target.parent)?.node.folded;
   let { after } = target;
   nodes.forEach((node, i) => {
     if (!target.parent) {
@@ -216,7 +218,6 @@ export function indent(doc, ids) {
   const peers = parent.children.filter((c) => parent !== doc.root || doc.layout !== 'map' || sideOf(c) === sideOf(node));
   const host = peers[peers.indexOf(node) - 1];
   if (!host || top.includes(host.id)) return false;
-  delete host.folded;
   move(doc, top, { parent: host.id });
   return true;
 }

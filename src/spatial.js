@@ -86,7 +86,7 @@ export function findDrop(boxes, point, options = {}) {
     const across = box.axis === 'y' ? u : v;
     if (box.parent && (across < 0.25 || across > 0.75)) break;
     if (folded(box.id)) return { parent: box.id, onto: true };
-    const dir = box.side === 0 && options.split && box.kind === 'root' && u < 0.5 ? -1 : undefined;
+    const dir = box.side === 0 && options.split && box.kind === 'root' ? (u < 0.5 ? -1 : 1) : undefined;
     const own = spots.filter((s) => s.parent === box.id && (dir === undefined || s.dir === dir));
     return { ...own.at(-1), onto: true };
   }

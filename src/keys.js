@@ -3,10 +3,16 @@ export const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? ''
 
 const PLACES = { Slash: '/', Backslash: '\\', Minus: '-', Equal: '=', NumpadAdd: '=', NumpadSubtract: '-' };
 
+/** Does this key put a character in the text? */
+export const types = (e) => e.keyCode === 229 || (e.key.length === 1 && ((!e.metaKey && !e.ctrlKey && !e.altKey) || (!isMac && e.getModifierState?.('AltGraph') === true)));
+
 export function comboOf(e) {
-  const mod = isMac ? e.metaKey : e.ctrlKey;
+  // On Windows and Linux, AltGr types a character but also reports Ctrl and Alt.
+  const typing = !isMac && e.getModifierState?.('AltGraph');
+  const mod = !typing && (isMac ? e.metaKey : e.ctrlKey);
+  const alt = !typing && e.altKey;
   let key = e.key === ' ' ? 'Space' : e.key;
-  if (mod || e.altKey) {
+  if (mod || alt) {
     const digit = e.code?.match(/^(?:Digit|Numpad)(\d)$/);
     const letter = e.code?.match(/^Key([A-Z])$/);
     if (digit) [, key] = digit;
@@ -14,7 +20,7 @@ export function comboOf(e) {
     else if (/^[a-z]$/i.test(key)) key = key.toUpperCase();
     else if (letter) [, key] = letter;
   }
-  return [mod && 'Mod', e.altKey && 'Alt', e.shiftKey && 'Shift', key].filter(Boolean).join('+');
+  return [mod && 'Mod', alt && 'Alt', e.shiftKey && 'Shift', key].filter(Boolean).join('+');
 }
 
 const MAC = { Mod: '⌘', Alt: '⌥', Shift: '⇧', Backspace: '⌫', Escape: 'esc' };
