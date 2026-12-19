@@ -444,13 +444,15 @@ export class Store {
     const result = mutate(this.doc);
     this.index = indexDoc(this.doc);
     this.doc.links = this.doc.links.filter((l) => this.index.has(l.from) && this.index.has(l.to));
-    if (JSON.stringify(this.doc) !== before) {
+    const dirty = JSON.stringify(this.doc) !== before;
+    if (dirty) {
       if (!merge || this.#past.at(-1)?.merge !== merge) this.#past.push({ doc: before, selection, merge, future: merge ? this.#future : [] });
       if (this.#past.length > 200) this.#past.shift();
       this.#future = [];
     }
     this.#tidySelection();
-    this.#emit({ changed: true });
+    // `dirty` is false when the mutation left the map as it was: nothing to store, nothing to undo.
+    this.#emit({ changed: true, dirty });
     return result;
   }
 
@@ -463,8 +465,12 @@ export class Store {
   undo() { this.#travel(this.#past, this.#future); }
   redo() { this.#travel(this.#future, this.#past); }
 
-  /** Undo the last step and forget it, for topics that were never given a name. */
-  rollback() { this.#travel(this.#past, null); }
+  /** Undo the last step and forget it, for topics that were never given a name. With a `merge` key, only when that step is the last one. */
+  rollback(merge) {
+    if (merge !== undefined && this.#past.at(-1)?.merge !== merge) return false;
+    this.#travel(this.#past, null);
+    return true;
+  }
 
   #travel(from, to) {
     const step = from.pop();
@@ -476,7 +482,7 @@ export class Store {
     this.index = indexDoc(this.doc);
     this.selection = step.selection;
     this.#tidySelection();
-    this.#emit({ changed: true });
+    this.#emit({ changed: true, dirty: true });
   }
 
   #tidySelection() {

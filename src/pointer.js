@@ -241,6 +241,8 @@ export function attachPointer({ canvas, view, store, app }) {
     canvas.classList.remove('dragging', 'panning');
     view.showDrop(null);
     fade();
+    // Another tab may have saved while the pointer was down.
+    setTimeout(app.catchUp);
   }
 
   /** Put everything back as it was. Returns true when there was something to cancel. */

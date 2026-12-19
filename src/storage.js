@@ -225,6 +225,8 @@ export function fillSettings(raw) {
 
 const DRAFT = 'rootling:draft';
 const own = `${DRAFT}:${uid()}`;
+// Held for as long as this tab lives, so that another tab can tell the draft of a closed tab from one that is still being typed.
+globalThis.navigator?.locks?.request(own, () => new Promise(() => {}))?.catch(() => {});
 /** A closing tab cannot wait for the database, so its latest map is also left here, under the tab's own name. */
 export function leaveDraft(doc, base) {
   try { localStorage.setItem(own, JSON.stringify({ at: Date.now(), base: base ?? null, doc })); } catch { /* Full: the database save still runs. */ }
@@ -233,7 +235,9 @@ export const clearDraft = () => drop(own);
 
 /** Bring in drafts left by closed tabs, and maps saved by the first version in localStorage. */
 export async function recover() {
-  for (const key of Object.keys(localStorage).filter((k) => k.startsWith(DRAFT))) {
+  const held = await globalThis.navigator?.locks?.query().catch(() => null);
+  const live = new Set((held?.held ?? []).map((lock) => lock.name));
+  for (const key of Object.keys(localStorage).filter((k) => k.startsWith(DRAFT) && !live.has(k))) {
     let draft = null;
     try { draft = JSON.parse(localStorage.getItem(key)); } catch { /* Unreadable, so there is nothing to bring back. */ }
     if (draft?.doc) {

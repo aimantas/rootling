@@ -168,7 +168,12 @@ export function createLibrary({ app, view, toast }) {
 
   async function copy(m, { title = m.title, template = false }) {
     await app.flush();
-    const doc = await storage.loadMap(m.id);
+    const doc = await storage.loadMap(m.id).catch(() => null);
+    if (!doc) {
+      toast('That map is not in this browser any more.');
+      refresh();
+      return;
+    }
     await storage.saveMap({ ...doc, id: uid(), title }, { project: template ? null : m.project, template });
     if (template) toast(`${title} is in your templates`);
     refresh();

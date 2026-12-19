@@ -19,6 +19,17 @@ What changed in each version. What comes next is in [ROADMAP.md](ROADMAP.md).
 - Show 1, 2 or 3 levels remembers the folds you had. Press the same key again to get them back.
 - Topics joined by a line now say so to screen readers.
 
+### Fixed, after a second code review
+
+- An agent call that changed nothing no longer shows "Undo", which would have undone your own last edit.
+- Pressing Escape on an unnamed new topic no longer takes back a picture that finished loading in the meantime.
+- Words still being typed are kept when the tab is put in the background and then closed by the browser. A second tab no longer picks up the draft of a tab that is still open.
+- A note that is still open is saved when another map takes over the screen.
+- One unreadable map no longer stops Download all maps, or an agent's search.
+- A tab that fell behind another tab during a drag catches up when the pointer is let go, instead of making a copy at the next edit.
+- Undo while holding a picture's corner or a line no longer keeps the half-done size.
+- Editing the label of a line that an agent just removed no longer fails.
+
 ### For AI agents
 
 - `create_map` can start from a template and add an outline to it.

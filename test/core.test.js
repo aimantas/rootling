@@ -297,3 +297,21 @@ test('a list moves topics in the order it shows them', () => {
   assert.equal(m.indexDoc(doc).get(b).node.side, undefined);
   assert.ok(a);
 });
+
+test('a change that changes nothing is not an edit, and rollback takes back only its own step', () => {
+  const store = new m.Store(m.createDoc('T'));
+  const seen = [];
+  store.subscribe((e) => { if (e.changed) seen.push(e.dirty); });
+  store.change((doc) => { doc.root.text = 'T'; });
+  assert.deepEqual(seen, [false]);
+  assert.equal(store.canUndo, false);
+  const id = store.change((doc) => m.addChild(doc, doc.root.id), { merge: 'new:1' });
+  store.change((doc) => { doc.root.note = 'arrived in between'; });
+  assert.equal(store.rollback('new:1'), false);
+  assert.ok(store.node(id));
+  assert.equal(store.doc.root.note, 'arrived in between');
+  const next = store.change((doc) => m.addChild(doc, doc.root.id), { merge: 'new:2' });
+  assert.equal(store.rollback('new:2'), true);
+  assert.equal(store.node(next), undefined);
+  assert.deepEqual(seen, [false, true, true, true, true]);
+});

@@ -259,7 +259,7 @@ export function createTools(app) {
       annotations: READS,
       async run({ query, map }) {
         const q = query.trim().toLowerCase() || fail('query is empty.');
-        const docs = await Promise.all((map === undefined ? await own() : [{ id: map }]).map((m) => load(m.id)));
+        const docs = map === undefined ? (await Promise.all((await own()).map((m) => load(m.id).catch(() => null)))).filter(Boolean) : [await load(map)];
         const found = [];
         for (const doc of docs) {
           const path = new Map();

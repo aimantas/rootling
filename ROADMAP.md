@@ -9,6 +9,7 @@ Open work. When something is finished, move it to the [changelog](CHANGELOG.md).
 - [ ] Select a connection line with the keyboard.
 - [ ] Draw only the topics in view on very large maps. A map of 2,000 topics takes about 80 ms to add a topic to.
 - [ ] Work offline after the first visit.
+- [ ] Closing a tab within a third of a second of typing can leave a second map called "(recovered)" next to the saved one. Nothing is lost, but it should be one map.
 
 ## Still to check
 

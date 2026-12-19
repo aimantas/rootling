@@ -28,13 +28,15 @@ const store = new model.Store(sampleDoc());
 const view = new View(canvas, store);
 
 const app = {
-  store, view, picking: null, recall: new Map(), focus: null, filter: null, opened: false, swap: null, flush, save,
+  store, view, picking: null, recall: new Map(), focus: null, filter: null, opened: false, swap: null, flush, save, catchUp,
 
   run(id) {
     const c = byId.get(id);
     if (!c?.run || !this.allows(c)) return;
     // When an unnamed new topic was thrown away, the selection is an older topic the command was not meant for.
     if (id !== 'edit' && this.commitEdit() === false && (c.needs || id === 'undo')) return;
+    // A drag in progress has changed the map for show. It is put back before history moves.
+    if (id === 'undo' || id === 'redo') pointer.cancel();
     c.run(this);
   },
 
@@ -139,7 +141,7 @@ const app = {
     const value = this.draft.text.innerText.replace(/ /g, ' ').replace(/\r/g, '').trim();
     const { id, merge, before } = this.closeEdit();
     if (!value && merge && !store.node(id)?.image) {
-      store.rollback();
+      this.unmake(id, merge);
       return false;
     }
     store.change((doc) => {
@@ -153,9 +155,15 @@ const app = {
 
   cancelEdit() {
     if (!this.draft) return;
-    const { merge } = this.closeEdit();
-    if (merge) store.rollback();
+    const { id, merge } = this.closeEdit();
+    if (merge) this.unmake(id, merge);
     else { view.render(); outline.draw(); }
+  },
+
+  /** Take back a topic that was added and never named. */
+  unmake(id, merge) {
+    // Something else changed since it was added, a picture that finished loading for one. Then only the topic goes.
+    if (!store.rollback(merge)) store.change((doc) => { model.remove(doc, [id]); });
   },
 
   // Changing ------------------------------------------------------------------
@@ -483,7 +491,7 @@ const app = {
       open = false;
       const label = input.value.trim();
       input.remove();
-      if (keep) store.change((doc) => { const l = doc.links.find((x) => x.id === id); if (label) l.label = label; else delete l?.label; });
+      if (keep) store.change((doc) => { const l = doc.links.find((x) => x.id === id); if (!l) return; if (label) l.label = label; else delete l.label; });
       canvas.focus({ preventScroll: true });
     };
     input.addEventListener('blur', () => close(true));
@@ -526,6 +534,13 @@ const app = {
     });
   },
 
+  /** Keep a note that is still open, before something else takes the screen. */
+  closeDetails() {
+    if (!$('#details').matches(':popover-open')) return;
+    this.saveDetails();
+    $('#details').hidePopover();
+  },
+
   focusTools() { tools()[0]?.focus(); },
 
   toggleOutline(open = $('#outline').hidden) {
@@ -563,6 +578,7 @@ const app = {
   /** Put a map on the canvas. `at` is the stored revision it came from. */
   async show(doc, at) {
     this.commitEdit();
+    this.closeDetails();
     if (!await flush()) {
       toast(`${store.doc.title} has changes that are not saved.`, 'Discard them', () => { settle(); this.show(doc, at); });
       if (!library.visible) history.replaceState(null, '', `#${store.doc.id}`);
@@ -767,9 +783,11 @@ async function write() {
       if (!done.clash) {
         ({ rev } = done);
         kept = n;
+        behind = false;
       } else if (done.clash.doc && storage.same(done.clash.doc, doc)) {
         ({ rev } = done.clash);
         kept = n;
+        behind = false;
       } else await split(!done.clash.doc);
     } catch {
       saved(false);
@@ -777,7 +795,9 @@ async function write() {
     }
   }
   saved(true);
-  storage.clearDraft();
+  // Words still being typed are in no stored version. A tab that is out of sight can be closed without a warning, so they stay in the draft.
+  if (document.hidden && app.opened && (app.draft || $('#details').matches(':popover-open'))) storage.leaveDraft(asTyped(), rev);
+  else storage.clearDraft();
   return true;
 }
 
@@ -1286,7 +1306,7 @@ store.subscribe((event) => {
     const { boxes } = view.layout;
     if (store.selection.some((id) => !boxes.has(id))) store.select(store.selection.map(visible));
     if (app.focus || app.filter) app.applyDim();
-    save();
+    if (event.dirty) save();
     drawStyle();
   } else view.paintSelection();
   drawStrip();
@@ -1309,6 +1329,7 @@ async function quiet(signal) {
     signal?.throwIfAborted();
   }
   app.commitEdit();
+  app.closeDetails();
 }
 
 let started;

@@ -37,7 +37,8 @@ export async function backupFile(only = null, open = null) {
   if (open && !every.some((m) => m.id === open.id)) every.push({ id: open.id, project: null, template: false });
   const maps = only ? every.filter((m) => m.project === only && !m.template) : every;
   const projects = only ? folders.filter((p) => p.id === only) : folders;
-  const docs = await Promise.all(maps.map((m) => (m.id === open?.id ? open : storage.loadMap(m.id))));
+  // A map that cannot be read is left out, so the others still get saved.
+  const docs = await Promise.all(maps.map((m) => (m.id === open?.id ? open : storage.loadMap(m.id).catch(() => null))));
   return JSON.stringify({
     format: 'rootling-backup', version: 1, projects,
     ...(only ? {} : { settings: storage.getSettings() }),
