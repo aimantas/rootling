@@ -9,6 +9,7 @@ export const commands = [
   { id: 'siblingBefore', group: 'Topics', label: 'Add sibling before', keys: ['Shift+Enter'], needs: 'branch', run: (a) => a.addSibling('before') },
   { id: 'wrap', group: 'Topics', label: 'Add parent', keys: ['Mod+Enter'], needs: 'branch', run: (a) => a.wrap() },
   { id: 'float', group: 'Topics', label: 'Add floating topic', keys: ['Mod+Shift+Enter'], run: (a) => a.addFloating() },
+  { id: 'next', group: 'Topics', label: 'Next topic, while typing', keys: ['Mod+Enter'], helpOnly: true },
   { id: 'edit', group: 'Topics', label: 'Edit text', keys: ['Space', 'F2'], icon: 'edit', needs: 'topic', run: (a) => a.beginEdit(a.store.current) },
   { id: 'image', group: 'Topics', label: 'Add image', keys: ['Alt+I'], icon: 'image', run: (a) => a.pickImage() },
   { id: 'duplicate', group: 'Topics', label: 'Duplicate', keys: ['Mod+D'], needs: 'branch', run: (a) => a.duplicate() },

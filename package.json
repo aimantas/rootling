@@ -1,7 +1,7 @@
 {
   "name": "rootling",
-  "version": "0.3.0",
-  "description": "Keyboard-first mind maps in the browser. No account, no build step.",
+  "version": "0.4.0",
+  "description": "Keyboard-first mind maps in the browser, with tools for AI agents. No account, no build step.",
   "license": "MIT",
   "type": "module",
   "scripts": {

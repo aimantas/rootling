@@ -281,3 +281,19 @@ test('a layout measures each topic a few times at most', () => {
   layoutDoc(d, (id) => { asked += 1; return size(id); });
   assert.ok(asked < 800, `${asked} measurements for 192 topics`);
 });
+
+test('a list moves topics in the order it shows them', () => {
+  const doc = m.normalize({ root: { text: 'R', children: [{ text: 'a', side: 'right' }, { text: 'b', side: 'left' }, { text: 'c', side: 'right' }] } });
+  const [a, b, c] = doc.root.children.map((n) => n.id);
+  // On the map, c steps over b, which is on the other side.
+  const map = structuredClone(doc);
+  m.shift(map, [c], -1);
+  assert.deepEqual(map.root.children.map((n) => n.text), ['c', 'a', 'b']);
+  m.shift(doc, [c], -1, { lanes: false });
+  assert.deepEqual(doc.root.children.map((n) => n.text), ['a', 'c', 'b']);
+  m.indent(doc, [b], { lanes: false });
+  assert.deepEqual(doc.root.children.map((n) => n.text), ['a', 'c']);
+  assert.equal(m.indexDoc(doc).get(b).parent.id, c);
+  assert.equal(m.indexDoc(doc).get(b).node.side, undefined);
+  assert.ok(a);
+});

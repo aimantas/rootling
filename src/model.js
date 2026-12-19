@@ -212,12 +212,13 @@ export function remove(doc, ids, { keepChildren = false } = {}) {
 }
 
 /** Reorder among siblings on the same side. dir is -1 or 1. */
-export function shift(doc, ids, dir) {
+export function shift(doc, ids, dir, { lanes = true } = {}) {
   const index = indexDoc(doc);
   const top = topmost(doc, ids);
   const parent = index.get(top[0])?.parent;
   if (!parent || top.some((id) => index.get(id).parent !== parent)) return false;
-  const lane = parent === doc.root && doc.layout === 'map' ? sideOf(index.get(top[0]).node) : null;
+  // On the map the two sides of the centre are separate rows. A list has one.
+  const lane = lanes && parent === doc.root && doc.layout === 'map' ? sideOf(index.get(top[0]).node) : null;
   const peers = parent.children.filter((c) => !lane || sideOf(c) === lane);
   const spots = top.map((id) => peers.findIndex((p) => p.id === id)).filter((i) => i >= 0);
   const edge = peers[dir < 0 ? Math.min(...spots) - 1 : Math.max(...spots) + 1];
@@ -229,12 +230,12 @@ export function shift(doc, ids, dir) {
 }
 
 /** Make topics children of the sibling above them. */
-export function indent(doc, ids) {
+export function indent(doc, ids, { lanes = true } = {}) {
   const index = indexDoc(doc);
   const top = topmost(doc, ids);
   const { parent, node } = index.get(top[0]) ?? {};
   if (!parent) return false;
-  const peers = parent.children.filter((c) => parent !== doc.root || doc.layout !== 'map' || sideOf(c) === sideOf(node));
+  const peers = parent.children.filter((c) => !lanes || parent !== doc.root || doc.layout !== 'map' || sideOf(c) === sideOf(node));
   const host = peers[peers.indexOf(node) - 1];
   if (!host || top.includes(host.id)) return false;
   move(doc, top, { parent: host.id });

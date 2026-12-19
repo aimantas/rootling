@@ -378,6 +378,20 @@ export class View {
       }
       g.children[3].textContent = l.label ?? '';
     }
+    // A line cannot be walked to with the keyboard, so both of its topics say where it goes.
+    const name = (id) => this.store.node(id)?.text || 'a picture';
+    const said = new Map();
+    const say = (id, words) => said.set(id, [...(said.get(id) ?? []), words]);
+    for (const l of doc.links) {
+      say(l.from, `Line to ${name(l.to)}${l.label ? `: ${l.label}` : ''}`);
+      say(l.to, `Line from ${name(l.from)}${l.label ? `: ${l.label}` : ''}`);
+    }
+    for (const [id, el] of this.els) {
+      const words = said.get(id)?.join('. ') ?? '';
+      if ((el.getAttribute('aria-description') ?? '') === words) continue;
+      if (words) el.setAttribute('aria-description', words);
+      else el.removeAttribute('aria-description');
+    }
   }
 
   // Drag preview ----------------------------------------------------------------

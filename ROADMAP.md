@@ -4,12 +4,11 @@ Open work. When something is finished, move it to the [changelog](CHANGELOG.md).
 
 ## Next version
 
-- [ ] Edit in the Outline: write, nest and move topics there, with the same keys as on the map.
-- [ ] Quick entry: keep typing one topic after another without leaving the keyboard flow.
-- [ ] Remember which branches were folded by hand after using Show levels.
-- [ ] Describe connection lines to screen readers.
-- [ ] Let agents add pictures, and start from a template.
-- [ ] Draw only the changed rows of the Outline. On a map of 2,000 topics, adding a topic takes twice as long while it is open (about 80 ms instead of 40).
+- [ ] Edit in the Outline on a phone. A tap there still only goes to the topic.
+- [ ] Let agents use templates the person saved, not only the built-in ones.
+- [ ] Select a connection line with the keyboard.
+- [ ] Draw only the topics in view on very large maps. A map of 2,000 topics takes about 80 ms to add a topic to.
+- [ ] Work offline after the first visit.
 
 ## Still to check
 

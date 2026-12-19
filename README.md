@@ -1,6 +1,18 @@
 # Rootling
 
-Keyboard-first mind maps in the browser. No account, no dependencies, no build step. Maps stay in your browser, on your device.
+Keyboard-first mind maps in the browser. No account, no dependencies, no build step. Maps stay in your browser, on your device, and AI agents can read and build them with you.
+
+![A mind map with the Outline open beside it](docs/map.png)
+
+- **Keyboard first.** Tab adds a child, Enter a sibling, the arrows walk the map and ⌘K finds any topic or command.
+- **A map and an outline.** The same topics as a map and as an indented list. Write, nest and move them in either.
+- **Yours.** No account and no server. Download maps as JSON, Markdown, OPML, SVG or PNG.
+- **Opens what you have.** XMind, Markdown, OPML and indented text.
+- **Ready for agents.** Twelve WebMCP tools let an AI agent list, read, create and change maps. Each change shows on the screen with an Undo.
+
+| Start screen | Dark theme |
+| --- | --- |
+| ![The start screen with templates and recent maps](docs/home.png) | ![A map in the dark theme](docs/dark.png) |
 
 ## Run
 
@@ -21,11 +33,13 @@ On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 | Tab / Enter / Shift+Enter | Add child / next / previous |
 | ⌘Enter | Add a parent around the selection |
 | Type, Space or F2 | Replace or edit the text |
+| ⌘Enter while typing | Keep the text and start the next topic |
 | Arrows, Shift+arrows | Walk the map, select more |
 | ⌥+arrows | Reorder, nest, un-nest or switch sides |
 | ⌥T | Move to another topic, found by name |
 | ⌘/ | Fold |
-| ⌘⌥1–3 | Show one, two or three levels |
+| ⌘⌥1–3 | Show one, two or three levels. Press again for the folds you had before |
+| ⌘\\ | Outline |
 | ⌘K | Find a topic or command |
 | ⌘⇧L | Connect two topics |
 | ⌘E | Note and link |
@@ -42,9 +56,14 @@ On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 - Drag a topic onto another to nest it, between two topics to reorder, or to empty space to let it float. Hold ⌥ to copy, Escape to cancel.
 - Drop or paste pictures on a topic, between topics or on empty space. Drag a picture to another topic to move it, and drag its corner to resize it.
 - Double-click empty space for a floating topic.
+- Right-click a topic for its menu.
 - Drag the background to pan, Shift+drag to select an area, pinch or ⌘+scroll to zoom.
 - Shift+click selects everything between two topics.
 - Drag a connection line to bend it. Double-click it to label it.
+
+## Outline
+
+⌘\\ opens the map as an indented list. Click a row and the keys work there as they do on the map: Tab, Enter, Space, Delete and typing. ↑ and ↓ walk the rows, ← and → fold, unfold and step in or out. ⌥↑ and ⌥↓ reorder, ⌥→ puts a topic inside the one above it and ⌥← takes it out again. Drag a row to move it: how far right you hold it sets how deep it lands. The map follows along while you type.
 
 ## Maps, projects and templates
 
@@ -72,8 +91,8 @@ Rootling offers its maps to AI agents through [WebMCP](https://webmachinelearnin
 | Tool | Use |
 | --- | --- |
 | `list_maps`, `read_map`, `find_topics` | See what is there. Nothing is changed. |
-| `create_map`, `open_map`, `update_map` | Make a map from a list, show one, change its name, layout, colours or project |
-| `add_topics`, `update_topics`, `move_topics`, `remove_topics`, `connect_topics` | Work on the open map |
+| `create_map`, `open_map`, `update_map` | Make a map from a list or a template, show one, change its name, layout, colours or project |
+| `add_topics`, `update_topics`, `move_topics`, `remove_topics`, `connect_topics`, `set_picture` | Work on the open map |
 
 Each change is one undo step and shows a message with **Undo**. An agent waits while you are typing, and it cannot delete a map. Maps can hold text from files you opened, so the reading tools mark what they return as untrusted.
 
@@ -117,21 +136,11 @@ The full list of fields is at the top of `src/model.js`.
 
 ## Code
 
-| File | Job |
-| --- | --- |
-| `src/model.js` | Document, operations, undo |
-| `src/layout.js`, `src/spatial.js`, `src/geometry.js` | Positions, arrow keys and drop targets, branch shapes |
-| `src/view.js`, `src/pointer.js` | Drawing and camera, mouse and touch |
-| `src/commands.js` | Every command and its shortcut |
-| `src/library.js`, `src/templates.js`, `src/thumb.js` | Saved maps and projects, starter maps, previews |
-| `src/inspector.js` | Advanced mode panel |
-| `src/agent.js` | Tools for AI agents |
-| `src/palettes.js` | Every colour, contrast and the logo |
-| `src/images.js`, `src/storage.js` | Picture files, saving |
-| `src/io.js`, `src/files.js`, `src/picture.js` | Text formats, opening files and backups, SVG and PNG |
-| `src/app.js` | Wires it together |
+Plain JavaScript modules, one stylesheet and one HTML file. Nothing to install, nothing to build.
 
-To add a command, add one entry to `src/commands.js`. The shortcut, search and help sheet pick it up. To add a template, add an outline to `src/templates.js`.
+- [AGENTS.md](AGENTS.md): how the code is laid out, the rules it keeps and how to add a command, a template or an agent tool.
+- [STYLEGUIDE.md](STYLEGUIDE.md): colours, type, shapes, states and the words the app uses.
+- [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md): what changed and what is next.
 
 ```bash
 npm test

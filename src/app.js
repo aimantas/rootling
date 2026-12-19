@@ -13,6 +13,7 @@ import { addImage, fromDataUrl, sniff } from './images.js';
 import { choices, h, swatch, tint, well } from './dom.js';
 import { createLibrary } from './library.js';
 import { createInspector } from './inspector.js';
+import { createOutline } from './outline.js';
 import { createTools, offerTools } from './agent.js';
 import { toPng, toSvg } from './picture.js';
 import { sampleDoc } from './sample.js';
@@ -91,14 +92,16 @@ const app = {
 
   beginEdit(id, { merge = null, clear = false, all = false } = {}) {
     if (!id || view.editing === id) return;
+    // Typing happens where the keys are: in the Outline when it has them, otherwise on the map.
+    const listed = outline.focused;
     this.commitEdit();
     if (store.current !== id || store.selection.length > 1) store.select(id);
     const el = view.els.get(id);
     if (!el) return;
-    const text = el.querySelector('.text');
+    const text = (listed && outline.field(id)) || el.querySelector('.text');
     view.editing = id;
     this.draft = { id, merge, text, before: store.node(id).text };
-    el.classList.add('editing');
+    text.closest('.topic, .entry').classList.add('editing');
     try { text.contentEditable = 'plaintext-only'; } catch { text.contentEditable = 'true'; }
     text.setAttribute('role', 'textbox');
     text.setAttribute('aria-label', 'Topic text');
@@ -117,13 +120,15 @@ const app = {
     const { draft } = this;
     this.draft = null;
     view.editing = null;
-    const el = draft.text.closest('.topic');
+    const row = draft.text.closest('.entry');
+    const el = row ?? draft.text.closest('.topic');
     el?.classList.remove('editing');
     draft.text.removeAttribute('contenteditable');
     draft.text.removeAttribute('role');
     draft.text.removeAttribute('aria-label');
-    if (el) el.look = null;
-    canvas.focus({ preventScroll: true });
+    // Both pictures of the topic are drawn again from what is stored.
+    for (const drawn of [el, view.els.get(draft.id)]) if (drawn) drawn.look = null;
+    (row ? outline.list : canvas).focus({ preventScroll: true });
     setTimeout(catchUp);
     return draft;
   },
@@ -150,7 +155,7 @@ const app = {
     if (!this.draft) return;
     const { merge } = this.closeEdit();
     if (merge) store.rollback();
-    else view.render();
+    else { view.render(); outline.draw(); }
   },
 
   // Changing ------------------------------------------------------------------
@@ -177,6 +182,7 @@ const app = {
   },
 
   carry(dir) {
+    if (outline.focused) { outline.carry(dir); return; }
     const box = view.layout.boxes.get(store.current);
     if (!box) return;
     const ids = [...store.selection];
@@ -262,10 +268,20 @@ const app = {
     this.edit(open, (n) => { if (fold) n.folded = true; else delete n.folded; });
   },
 
-  /** Open the map down to a depth. Folds further down stay as they were. */
+  /** Open the map down to a depth. Folds further down stay as they were, and a second press brings back the folds from before. */
   showLevels(n) {
-    const inner = [...store.index.values()].filter((e) => e.node.children.length && e.depth <= n);
-    this.edit(inner.map((e) => e.node.id), (node) => { if (store.index.get(node.id).depth === n) node.folded = true; else delete node.folded; });
+    const inner = () => [...store.index.values()].filter((e) => e.node.children.length);
+    const shut = () => inner().filter((e) => e.node.folded).map((e) => e.node.id);
+    // Folds made by hand since the last time start a new memory.
+    const kept = this.folds?.after === shut().join() ? this.folds : null;
+    if (kept?.level === n) {
+      this.edit(inner().map((e) => e.node.id), (node) => { if (kept.before.has(node.id)) node.folded = true; else delete node.folded; });
+      this.folds = null;
+    } else {
+      const before = kept?.before ?? new Set(shut());
+      this.edit(inner().filter((e) => e.depth <= n).map((e) => e.node.id), (node) => { if (store.index.get(node.id).depth === n) node.folded = true; else delete node.folded; });
+      this.folds = { level: n, before, after: shut().join() };
+    }
     if (!view.layout.boxes.has(store.current)) this.select(store.doc.root.id);
     view.fit();
   },
@@ -374,6 +390,7 @@ const app = {
   // Moving around -------------------------------------------------------------
 
   go(dir, extend = false) {
+    if (outline.focused && !this.picking) { outline.go(dir, extend); return; }
     const from = this.picking?.at ?? store.current ?? store.doc.root.id;
     const to = step(view.layout.boxes, from, dir, this.recall);
     if (!to) return;
@@ -512,10 +529,14 @@ const app = {
   focusTools() { tools()[0]?.focus(); },
 
   toggleOutline(open = $('#outline').hidden) {
+    if (!open && outline.focused) {
+      this.commitEdit();
+      canvas.focus({ preventScroll: true });
+    }
     $('#outline').hidden = !open;
     $('[data-cmd=outline]').setAttribute('aria-pressed', open);
     storage.setPref('outline', open);
-    drawOutline();
+    outline.draw();
   },
 
   setTheme(theme) {
@@ -919,6 +940,18 @@ function drawStrip() {
   if (!library.visible) document.title = `${doc.title} · Rootling`;
 }
 
+// A right click on a topic, on the map or in the Outline, opens its menu where the pointer is.
+function openContext(e, id) {
+  if (!id || app.draft || app.picking) return;
+  e.preventDefault();
+  if (!store.selection.includes(id)) app.select(id, { reveal: false });
+  const menu = $('#context');
+  menu.showPopover();
+  const { width, height } = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, e.clientX))}px`;
+  menu.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, e.clientY))}px`;
+}
+
 $('#more').addEventListener('beforetoggle', (e) => { if (e.newState === 'open') e.target.style.left = `${$('#strip').getBoundingClientRect().left}px`; });
 const tools = () => [...$('#strip').querySelectorAll('button:not(:disabled)')].filter((b) => b.offsetWidth);
 $('#strip').addEventListener('keydown', (e) => {
@@ -971,30 +1004,15 @@ tint.done = () => {
 const library = createLibrary({ app, view, toast });
 app.library = library;
 const drawInspector = createInspector({ app, store, view, host: $('#inspector') });
+const outline = createOutline({ app, store, view, host: $('#outline'), phone });
+canvas.addEventListener('contextmenu', (e) => openContext(e, e.target.closest('.topic')?.dataset.id));
+outline.list.addEventListener('contextmenu', (e) => openContext(e, e.target.closest('.entry')?.dataset.id));
 
 function drawAll() {
   drawStrip();
   drawStyle();
-  drawOutline();
+  outline.draw();
   drawInspector();
-}
-
-function drawOutline() {
-  const host = $('#outline');
-  if (host.hidden) return;
-  const picked = new Set(store.selection);
-  const rows = [];
-  model.walkDoc(store.doc, (node, parent, depth) => {
-    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: node.text || '…' });
-    b.style.setProperty('--depth', depth);
-    b.style.setProperty('--branch', view.colors.get(node.id));
-    b.classList.toggle('top', !parent);
-    if (picked.has(node.id)) b.setAttribute('aria-current', 'true');
-    b.addEventListener('click', () => { app.jump(node.id); if (phone.matches) app.toggleOutline(false); });
-    rows.push(b);
-  });
-  host.replaceChildren(h('button', { type: 'button', className: 'shut', ariaLabel: 'Close', innerHTML: icon('close'), onclick: () => app.toggleOutline(false) }), ...rows);
-  host.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
 }
 
 for (const group of GROUPS) {
@@ -1102,8 +1120,12 @@ document.addEventListener('keydown', (e) => {
   if (app.draft) {
     if (e.isComposing || e.keyCode === 229) return;
     const combo = comboOf(e);
-    if (combo === 'Enter' || combo === 'Mod+Enter') { e.preventDefault(); app.commitEdit(); }
-    else if (combo === 'Escape') { e.preventDefault(); app.cancelEdit(); }
+    if (combo === 'Enter') { e.preventDefault(); app.commitEdit(); }
+    // Keep writing: the next topic opens as soon as this one has a name.
+    else if (combo === 'Mod+Enter') {
+      e.preventDefault();
+      if (app.commitEdit() && store.current) app.run('sibling');
+    } else if (combo === 'Escape') { e.preventDefault(); app.cancelEdit(); }
     else if (combo === 'Tab') {
       e.preventDefault();
       app.commitEdit();
@@ -1121,9 +1143,9 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.target.closest?.('input, textarea, select, dialog, [popover]')) return;
   const combo = comboOf(e);
-  const onCanvas = e.target === canvas || e.target === document.body;
+  const onCanvas = e.target === canvas || e.target === document.body || e.target === outline.list;
   if (combo === 'Escape') {
-    if (pointer.cancel() || app.cancelConnect()) e.preventDefault();
+    if (pointer.cancel() || outline.cancel() || app.cancelConnect()) e.preventDefault();
     else if (onCanvas) app.select([]);
     return;
   }
@@ -1145,7 +1167,7 @@ canvas.addEventListener('scroll', () => { canvas.scrollTop = 0; canvas.scrollLef
 
 // Clipboard and dropped files ---------------------------------------------------
 
-const free = () => !app.draft && !library.visible && !document.querySelector('dialog[open]') && (document.activeElement === canvas || document.activeElement === document.body);
+const free = () => !app.draft && !library.visible && !document.querySelector('dialog[open]') && [canvas, document.body, outline.list].includes(document.activeElement);
 
 for (const kind of ['copy', 'cut']) {
   document.addEventListener(kind, (e) => {
@@ -1193,10 +1215,14 @@ document.addEventListener('paste', (e) => {
 
 const carriesPicture = (data) => [...data.items].some((i) => i.type.startsWith('image/')) || (!data.items.length && data.types.includes('Files'));
 
-/** Picture files in a drop, including one dragged over from another web page. */
-async function droppedPicture(html, link) {
+/** A picture dragged over from another web page. */
+function droppedPicture(html, link) {
   const src = new DOMParser().parseFromString(html, 'text/html').querySelector('img')?.src || link;
-  if (!src) return null;
+  return src ? pictureFrom(src) : null;
+}
+
+/** A picture behind a link. Another site has to allow this one to read it. */
+async function pictureFrom(src) {
   if (src.startsWith('data:')) return fromDataUrl(src);
   try {
     const blob = await (await fetch(src, { credentials: 'omit', referrerPolicy: 'no-referrer' })).blob();
@@ -1246,10 +1272,16 @@ function visible(id) {
   return at;
 }
 store.subscribe((event) => {
-  if (event.loaded) { pointer.cancel(); return; }
+  if (event.loaded) {
+    pointer.cancel();
+    outline.cancel();
+    app.folds = null;
+    return;
+  }
   if (event.changed) {
     // A drag aims at places in the map as it was before this change.
     pointer.cancel();
+    outline.cancel();
     view.render();
     const { boxes } = view.layout;
     if (store.selection.some((id) => !boxes.has(id))) store.select(store.selection.map(visible));
@@ -1258,7 +1290,7 @@ store.subscribe((event) => {
     drawStyle();
   } else view.paintSelection();
   drawStrip();
-  drawOutline();
+  outline.draw();
   drawInspector();
 });
 
@@ -1318,6 +1350,11 @@ const agent = {
   async file(id, name) {
     await storage.patchMap(id, { project: name && await projectCalled(name) });
     if (library.visible) library.refresh();
+  },
+
+  async picture(source) {
+    const blob = await pictureFrom(source);
+    return blob ? addImage(blob) : null;
   },
 };
 

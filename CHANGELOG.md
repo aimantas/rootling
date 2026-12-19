@@ -2,6 +2,34 @@
 
 What changed in each version. What comes next is in [ROADMAP.md](ROADMAP.md).
 
+## 0.4.0 (19 December 2026)
+
+### Write in the Outline
+
+- The Outline is now a place to work, not only a list to click. Select a row and the keys do what they do on the map: Tab, Enter, Space, Delete, typing, undo. The map shows the words as you type them.
+- ↑ and ↓ walk the rows, ← and → fold, unfold and step in or out. ⌥ with an arrow reorders a topic, puts it inside the one above or takes it out again.
+- Drag a row to move it. How far right you hold it sets how deep it lands.
+- Folded branches are folded in the Outline too, with a count of what is inside.
+- It only redraws the rows that changed. On a map of 2,000 topics, adding a topic takes the same time with the Outline open as with it closed.
+
+### Quicker to use
+
+- ⌘Enter while typing keeps the text and starts the next topic, so a list can be written without stopping.
+- Right-click a topic, on the map or in the Outline, for a menu of what can be done with it.
+- Show 1, 2 or 3 levels remembers the folds you had. Press the same key again to get them back.
+- Topics joined by a line now say so to screen readers.
+
+### For AI agents
+
+- `create_map` can start from a template and add an outline to it.
+- New tool `set_picture` puts a picture on a topic, from an https link or a data: URL, or takes it off. That makes 12 tools.
+
+### For people working on the code
+
+- [AGENTS.md](AGENTS.md) explains the layout of the code, the rules it keeps and how to add to it.
+- [STYLEGUIDE.md](STYLEGUIDE.md) holds the colours, type, shapes, states and the words the app uses.
+- The README opens with screenshots.
+
 ## 0.3.0 (18 December 2026)
 
 - AI agents can list, read, search, create and change maps through WebMCP, with 11 tools. Every change shows on the screen and can be undone. Agents cannot delete maps.

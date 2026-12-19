@@ -10,9 +10,11 @@
 //   create(doc, project)       store a new map and show it
 //   change(mutate, message)    one undo step on the open map, stored and shown to the person
 //   file(id, project)          put a map in a project, or in none
+//   picture(source)            copy a picture into this browser and return { id, w, h }, or null
 import * as model from './model.js';
 import { isHex } from './palettes.js';
 import { docFromForest, lineOf, parseOutline } from './io.js';
+import { TEMPLATES, templateDoc } from './templates.js';
 
 const MOST = 300;
 const fail = (message) => { throw new Error(message); };
@@ -278,14 +280,17 @@ export function createTools(app) {
         outline: text(`The branches around the centre. ${OUTLINE}`),
         layout: text('map: branches on both sides. right: all to the right. down: top down, like an organisation chart.', { enum: model.LAYOUTS }),
         project: text('Name of the project to keep it in. Made if there is none by that name.'),
+        template: text('Begin with the branches of a starter map. The outline is added after them.', { enum: TEMPLATES.map((t) => t.id).filter((id) => id !== 'blank') }),
       }, ['title']),
       output: out({ ...MAP, outline: text('The new topics with their ids.'), hidden: { type: 'integer' } }),
-      async run({ title, outline = '', layout, project }, signal) {
+      async run({ title, outline = '', layout, project, template }, signal) {
         const name = title.trim() || fail('title is empty.');
         let branches = outline.trim() ? readOutline(outline) : [];
         // Some outlines repeat the title at the top.
         if (branches.length === 1 && branches[0].children.length && branches[0].text.toLowerCase() === name.toLowerCase()) branches = branches[0].children;
-        const doc = docFromForest([model.createNode(name, { children: branches })], name);
+        const start = template ? templateDoc(template) : null;
+        const doc = docFromForest([model.createNode(name, { children: [...(start?.root.children ?? []), ...branches] })], name);
+        if (start) for (const key of ['layout', 'palette', 'line', 'spacing']) doc[key] = start[key];
         if (layout) doc.layout = layout;
         signal?.throwIfAborted();
         await app.create(doc, project?.trim() || null);
@@ -356,6 +361,29 @@ export function createTools(app) {
         }
         return { at: changes[0].topic, say: () => ({ changed: changes.length }) };
       }, () => `Agent changed ${plural(changes.length, 'topic')}`, signal),
+    },
+
+    set_picture: {
+      title: 'Put a picture on a topic',
+      description: 'Show a picture on a topic of the open mind map, or take it off again. The picture is copied into this browser, so it stays when the link stops working.',
+      input: object({
+        topic: topicId('The topic that shows the picture.'),
+        picture: text('An https link to a PNG, JPEG, GIF, WebP or SVG picture, or the picture as a data: URL. Empty takes the picture off.'),
+      }, ['topic', 'picture']),
+      async run({ topic, picture }, signal) {
+        find(opened(), topic);
+        const source = picture.trim();
+        if (source && !/^(https:\/\/|data:image\/)/i.test(source)) fail('picture has to be an https link or a data: URL of a picture.');
+        const image = source ? await app.picture(source) ?? fail('That picture could not be read. A link only works when its site lets other sites read the picture. A data: URL always works.') : null;
+        signal?.throwIfAborted();
+        return change((doc) => {
+          const { node } = find(doc, topic);
+          if (image) node.image = image;
+          else if (!node.text) fail('This topic has no text, so it needs its picture. Give it text first, or remove the topic.');
+          else delete node.image;
+          return { at: topic, say: () => ({ picture: Boolean(image) }) };
+        }, () => (image ? 'Agent added a picture' : 'Agent removed a picture'), signal);
+      },
     },
 
     move_topics: {

@@ -19,6 +19,7 @@ function setup() {
     create: async (doc, project) => { maps.set(doc.id, doc); store = new m.Store(doc); if (project) projects.push({ id: 'p1', name: project }); },
     change: async (mutate, message) => { store.change(mutate); said.push(message()); return store.doc; },
     file: async (id, name) => said.push(`${id} in ${name}`),
+    picture: async (source) => (source.includes('broken') ? null : { id: 'pic1', w: 120, h: 80 }),
   };
   const tools = createTools(app);
   return { app, tools, call: (name, input) => tools.find((t) => t.name === name).execute(input) };
@@ -117,4 +118,31 @@ test('tools go to whichever form of WebMCP the browser has', async () => {
   assert.equal(older.length, tools.length);
   assert.equal(draft[0].naturalLanguageProperties.inputSchema, tools[0].inputSchema);
   assert.equal(draft[0].description, undefined);
+});
+
+test('an agent starts from a template and adds to it', async () => {
+  const { app, call } = setup();
+  const made = await call('create_map', { title: 'Autumn plan', template: 'goals', outline: '- Extra\n  - One more' });
+  assert.equal(made.error, undefined);
+  const { root } = app.store.doc;
+  assert.equal(root.text, 'Autumn plan');
+  assert.ok(root.children.length > 2);
+  assert.equal(root.children.at(-1).text, 'Extra');
+  assert.ok(root.children.every((c) => c.side && Number.isInteger(c.color)));
+  assert.match((await call('create_map', { title: 'X', template: 'nope' })).error, /template/);
+});
+
+test('an agent puts a picture on a topic and takes it off', async () => {
+  const { app, call } = setup();
+  const { outline } = await call('create_map', { title: 'Trip', outline: '- Beach' });
+  const beach = idOf(outline, 'Beach');
+  assert.deepEqual((await call('set_picture', { topic: beach, picture: 'https://example.com/a.png' })).picture, true);
+  assert.deepEqual(app.store.node(beach).image, { id: 'pic1', w: 120, h: 80 });
+  assert.match((await call('read_map', {})).outline, /Beach \{.*picture/);
+  assert.match((await call('set_picture', { topic: beach, picture: 'http://example.com/a.png' })).error, /https/);
+  assert.match((await call('set_picture', { topic: beach, picture: 'https://example.com/broken.png' })).error, /could not be read/);
+  assert.equal((await call('set_picture', { topic: beach, picture: '' })).picture, false);
+  assert.equal(app.store.node(beach).image, undefined);
+  app.store.undo();
+  assert.equal(app.store.node(beach).image.id, 'pic1');
 });
