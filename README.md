@@ -1,5 +1,7 @@
 # Rootling
 
+**Try it: [rootling.aimantas.com](https://rootling.aimantas.com/)**
+
 Keyboard-first mind maps in the browser. No account, no dependencies, no build step. Maps stay in your browser, on your device, and AI agents can read and build them with you.
 
 ![A mind map with the Outline open beside it](docs/map.png)
@@ -20,7 +22,7 @@ Keyboard-first mind maps in the browser. No account, no dependencies, no build s
 npm start
 ```
 
-Open http://localhost:4510. To host it, put the folder on any static host.
+Open http://localhost:4510. To host it, put the folder on any static host. The public copy runs on Cloudflare: `npx wrangler deploy` uploads the app files listed in `wrangler.jsonc` and `.assetsignore`.
 
 Written for Chrome 114, Safari 17, Firefox 125 and later. Tested in Chrome only so far.
 

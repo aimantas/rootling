@@ -1,0 +1,9 @@
+// Static hosting on Cloudflare: the folder is served as it is, without tests or docs.
+{
+  "name": "rootling",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "." },
+  "routes": [{ "pattern": "rootling.aimantas.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

@@ -1,0 +1,13 @@
+# Only the app is published: index.html, styles.css, icon.svg, src/ and _headers.
+.git
+.gitignore
+.wrangler
+.assetsignore
+node_modules
+docs
+test
+*.md
+LICENSE
+package.json
+serve.js
+wrangler.jsonc
